@@ -111,6 +111,9 @@ class AmpliPiState:
     streams: dict[int, Stream]
     # Every zone on its own, whatever is combined in rooms.
     zones: dict[int, Room]
+    presets: dict[int, str] = field(default_factory=dict)
+    # Whether the equalizer is on, by the sources that have one.
+    equalizers: dict[int, bool] = field(default_factory=dict)
 
     def combined(self, rooms: Iterable[Mapping[str, Any]]) -> AmpliPiState:
         """Return the state with some zones shown as one room."""
@@ -280,4 +283,10 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
         rooms=zones,
         zones=zones,
         streams=streams,
+        presets={raw["id"]: raw["name"] for raw in data.get("presets") or []},
+        equalizers={
+            raw["id"]: raw["eq"]["enabled"]
+            for raw in data["sources"]
+            if raw.get("eq") and info.get("eq_available")
+        },
     )

@@ -87,6 +87,25 @@ class AmpliPiClient:
         body = {"name": name, "type": kind, "config": {**config, "temporary": True}}
         return await self._request("POST", "/api/stream", body)
 
+    async def set_equalizer(self, source_id: int, enabled: bool) -> AmpliPiState:
+        """Turn a source's equalizer on or off, keeping its settings."""
+        path = f"/api/sources/{source_id}"
+        # A change replaces the whole setting, so take the present one.
+        source = await self._fetch(path)
+        body = {"eq": {**source["eq"], "enabled": enabled}}
+        return await self._request("PATCH", path, body)
+
+    async def load_preset(self, preset_id: int) -> AmpliPiState:
+        """Load a preset."""
+        return await self._request("POST", f"/api/presets/{preset_id}/load")
+
+    async def get_health(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return the state of the boards, and of the computer on them."""
+        return (
+            await self._fetch("/api/system/hardware"),
+            await self._fetch("/api/system/stats"),
+        )
+
     async def delete_stream(self, stream_id: int) -> AmpliPiState:
         """Remove a stream."""
         return await self._request("DELETE", f"/api/streams/{stream_id}")
@@ -112,6 +131,25 @@ class AmpliPiClient:
         body: dict[str, Any] | None = None,
         limit: ClientTimeout = REQUEST_TIMEOUT,
     ) -> AmpliPiState:
+        return _parse(await self._send(method, path, body, limit))
+
+    async def _fetch(self, path: str) -> dict[str, Any]:
+        """Return an answer that is not the whole state."""
+        try:
+            answer = json.loads(await self._send("GET", path))
+        except ValueError as err:
+            raise AmpliPiError(f"unexpected answer from {path}") from err
+        if not isinstance(answer, dict):
+            raise AmpliPiError(f"unexpected answer from {path}")
+        return answer
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        limit: ClientTimeout = REQUEST_TIMEOUT,
+    ) -> str:
         try:
             async with self._session.request(
                 method,
@@ -126,7 +164,7 @@ class AmpliPiClient:
             raise AmpliPiConnectionError(str(err) or type(err).__name__) from err
         if status >= 400:
             raise AmpliPiError(_error_text(raw) or f"HTTP {status}")
-        return _parse(raw)
+        return raw
 
     async def events(self) -> AsyncIterator[AmpliPiState]:
         """Yield the state now and after every change, until the feed ends."""

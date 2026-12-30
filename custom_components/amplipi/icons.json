@@ -1,0 +1,17 @@
+{
+  "entity": {
+    "switch": {
+      "equalizer": {
+        "default": "mdi:equalizer"
+      }
+    },
+    "binary_sensor": {
+      "fans_running": {
+        "default": "mdi:fan-off",
+        "state": {
+          "on": "mdi:fan"
+        }
+      }
+    }
+  }
+}

@@ -124,5 +124,46 @@
         "not_enough_zones": "There are not two zones left to combine."
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "source_problem": {
+        "name": "Source problem"
+      },
+      "too_hot": {
+        "name": "Too hot"
+      },
+      "low_voltage": {
+        "name": "Low voltage"
+      },
+      "fan_problem": {
+        "name": "Fan problem"
+      },
+      "fans_running": {
+        "name": "Fans"
+      }
+    },
+    "sensor": {
+      "amplifier_temperature": {
+        "name": "Amplifier temperature"
+      },
+      "power_supply_temperature": {
+        "name": "Power supply temperature"
+      },
+      "processor_temperature": {
+        "name": "Processor temperature"
+      }
+    },
+    "switch": {
+      "equalizer": {
+        "name": "Equalizer"
+      }
+    }
+  },
+  "issues": {
+    "old_version": {
+      "title": "The AmpliPi needs an update",
+      "description": "The AmpliPi runs version {version}. Announcements, playing media and other features need version {needed} or later. Update the AmpliPi, then reload the integration."
+    }
   }
 }

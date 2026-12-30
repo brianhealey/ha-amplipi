@@ -53,6 +53,10 @@ The media browser of a room shows the AmpliPi's sources and Home Assistant's own
 
 An agent that may control Home Assistant gets tools to tell what plays in each room, play a source, group rooms and take them apart, and make an announcement. "Play jazz here" uses the room of the voice assistant that heard it. An agent only sees and changes the rooms that you expose to it under **Settings > Voice assistants > Expose**. Rooms grouped with an exposed room follow what it plays.
 
+### The AmpliPi itself
+
+The AmpliPi's own device shows its temperatures, power and fan problems, and whether a source cannot be used and why. It has a button for each preset saved on the AmpliPi and, if you set up an equalizer there, a switch for it. **Download diagnostics** gives a file for problem reports, without addresses or passwords.
+
 ## Requirements
 
 - Home Assistant 2026.12 or later.

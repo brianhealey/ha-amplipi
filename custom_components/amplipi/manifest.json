@@ -20,7 +20,7 @@
     "custom_components.amplipi"
   ],
   "requirements": [],
-  "version": "0.6.0",
+  "version": "0.7.0",
   "zeroconf": [
     "_amplipi._tcp.local."
   ]

@@ -95,6 +95,23 @@ class FakeAmpliPi:
         self.app.router.add_patch("/api/zones", self._zones)
         self.app.router.add_patch("/api/sources/{id}", self._source)
         self.app.router.add_get("/api/streams/{id}/art", self._art)
+        self.hardware: dict[str, Any] = {
+            "units": [
+                {
+                    "online": True,
+                    "temps": {
+                        "amp1_c": 40,
+                        "amp2_c": 45.5,
+                        "psu1_c": 50,
+                        "psu2_c": -999,
+                    },
+                    "fans": {"on": True, "over_temp": False, "failed": False},
+                }
+            ]
+        }
+        self.app.router.add_get("/api/system/{what}", self._system)
+        self.app.router.add_get("/api/sources/{id}", self._get_source)
+        self.app.router.add_post("/api/presets/{id}/load", self._command)
         self.app.router.add_post("/api/announce", self._announce)
         self.app.router.add_post("/api/stream", self._create)
         self.app.router.add_delete("/api/streams/{id}", self._delete)
@@ -130,6 +147,15 @@ class FakeAmpliPi:
         if self.fail:
             return web.json_response({"message": self.fail}, status=500)
         return web.json_response(self.state)
+
+    async def _system(self, request: web.Request) -> web.Response:
+        if request.match_info["what"] == "hardware":
+            return web.json_response(self.hardware)
+        thermal = {"cpu_temp_c": 44.3, "under_voltage": False}
+        return web.json_response({"thermal": thermal})
+
+    async def _get_source(self, request: web.Request) -> web.Response:
+        return web.json_response(self.state["sources"][int(request.match_info["id"])])
 
     async def _art(self, request: web.Request) -> web.Response:
         if self.art is None:

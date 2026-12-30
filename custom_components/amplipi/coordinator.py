@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .client import AmpliPiClient, AmpliPiConnectionError, AmpliPiError
 from .const import DOMAIN, LOGGER, SUBENTRY_ROOM
+from .health import HealthCoordinator
 from .models import AmpliPiState, Room
 
 type AmpliPiConfigEntry = ConfigEntry[AmpliPiCoordinator]
@@ -55,6 +56,7 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
             always_update=False,
         )
         self.client = client
+        self.health = HealthCoordinator(hass, entry, client)
         # Choosing a source takes several requests that must not interleave.
         self.routing_lock = asyncio.Lock()
         # Rooms joined while nothing plays. The AmpliPi has no notion of that:
