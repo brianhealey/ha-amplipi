@@ -33,10 +33,11 @@ class AmpliPiRoomEntity(CoordinatorEntity[AmpliPiCoordinator]):
         super().__init__(coordinator)
         self.room_id = room_id
         uid = coordinator.data.uid
-        name = coordinator.data.rooms[room_id].name
+        room = coordinator.data.rooms[room_id]
+        name = room.name
         area = ar.async_get(coordinator.hass).async_get_area_by_name(name)
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{uid}_zone_{room_id}")},
+            identifiers={(DOMAIN, f"{uid}_{room.key}")},
             manufacturer=MANUFACTURER,
             model="AmpliPi room",
             name=name,

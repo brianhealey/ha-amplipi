@@ -76,5 +76,47 @@
       "not_loaded": "The AmpliPi is not connected right now. Try again when it is.",
       "no_inputs": "This AmpliPi has no analog inputs that can be used."
     }
+  },
+  "config_subentries": {
+    "room": {
+      "entry_type": "Combined room",
+      "initiate_flow": {
+        "user": "Add combined room",
+        "reconfigure": "Edit combined room"
+      },
+      "step": {
+        "user": {
+          "title": "Combine zones into one room",
+          "description": "For a room with more than one pair of speakers. It becomes one player, with one volume that keeps the balance between its zones. The players of the zones themselves disappear until the room is deleted.",
+          "data": {
+            "zones": "Zones",
+            "name": "Name"
+          },
+          "data_description": {
+            "zones": "At least two.",
+            "name": "Leave empty to use what the names have in common."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit combined room",
+          "description": "For a room with more than one pair of speakers. It becomes one player, with one volume that keeps the balance between its zones. The players of the zones themselves disappear until the room is deleted.",
+          "data": {
+            "zones": "Zones",
+            "name": "Name"
+          },
+          "data_description": {
+            "zones": "At least two.",
+            "name": "Leave empty to use what the names have in common."
+          }
+        }
+      },
+      "error": {
+        "choose_two": "Choose at least two zones."
+      },
+      "abort": {
+        "not_loaded": "The AmpliPi is not connected right now. Try again when it is.",
+        "not_enough_zones": "There are not two zones left to combine."
+      }
+    }
   }
 }

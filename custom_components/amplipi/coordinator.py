@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterable
 from datetime import timedelta
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -12,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import AmpliPiClient, AmpliPiConnectionError, AmpliPiError
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, SUBENTRY_ROOM
 from .models import AmpliPiState, Room
 
 type AmpliPiConfigEntry = ConfigEntry[AmpliPiCoordinator]
@@ -49,6 +50,8 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
         # Rooms joined while nothing plays. The AmpliPi has no notion of that:
         # there, rooms are together only by hearing the same source.
         self._idle_groups: list[frozenset[int]] = []
+        # How much louder or softer than its room each combined zone is.
+        self._balance: dict[int, float] = {}
 
     def group_of(self, room: Room) -> list[Room]:
         """Return the rooms that act together with this one, itself included."""
@@ -87,6 +90,16 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
         """Refuse another AmpliPi that took over the address."""
         if state.uid != self.config_entry.unique_id:
             raise AmpliPiConnectionError("a different AmpliPi answers at this address")
+        state = state.combined(
+            {**subentry.data, "name": subentry.title, "subentry_id": subentry_id}
+            for subentry_id, subentry in self.config_entry.subentries.items()
+            if subentry.subentry_type == SUBENTRY_ROOM
+        )
+        for room in state.rooms.values():
+            # At either end of the scale the difference cannot be seen.
+            if all(0 < zone.volume < 1 for zone in room.zones):
+                for zone in room.zones:
+                    self._balance[zone.id] = zone.volume - room.volume
         return state
 
     def start_listening(self) -> None:
@@ -115,6 +128,23 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
     def _push(self, state: AmpliPiState) -> None:
         if state != self.data or not self.last_update_success:
             self.async_set_updated_data(state)
+
+    async def update_rooms(self, room_ids: Iterable[int], **changes: Any) -> None:
+        """Change rooms, whatever number of zones each has."""
+        rooms = [self.data.rooms[i] for i in room_ids]
+        volume = changes.pop("vol_f", None)
+        # The change to make, by the zones that need the same.
+        updates: dict[float | None, list[int]] = {}
+        for room in rooms:
+            for zone_id in room.zone_ids:
+                level = volume
+                if volume and room.zones:
+                    level = round(volume + self._balance.get(zone_id, 0), 4)
+                    level = min(1.0, max(0.0, level))
+                updates.setdefault(level, []).append(zone_id)
+        for level, zone_ids in updates.items():
+            extra = {} if level is None else {"vol_f": level}
+            await self.send(self.client.update_rooms(zone_ids, **changes, **extra))
 
     async def send(self, command: Awaitable[AmpliPiState]) -> AmpliPiState:
         """Run a command and show its result at once."""

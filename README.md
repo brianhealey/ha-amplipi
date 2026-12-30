@@ -21,6 +21,8 @@ Each room shows the song, artist, album and artwork, and has the buttons its sou
 
 Rooms can be grouped like Sonos speakers: joining a room makes it hear what the first one hears, at its own volume. A room that leaves the group is turned off.
 
+A room with more than one pair of speakers can use several zones. **Add combined room** on the AmpliPi's page in **Settings > Devices & services** makes them one player, with one volume that keeps the balance between the zones. Edit or delete it there at any time; deleting it brings the separate players back.
+
 If a player that Home Assistant knows is connected to an analog input, such as a Sonos Port, choose it under **Settings > Devices & services > AmpliPi > Configure**. Rooms that listen to that input then show its song and pass on its buttons.
 
 ## Requirements

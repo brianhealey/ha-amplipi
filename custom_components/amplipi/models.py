@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -62,7 +63,7 @@ class Source:
 
 @dataclass(frozen=True, slots=True)
 class Room:
-    """An amplified zone."""
+    """A zone, or several zones that are one room to the people in it."""
 
     id: int
     name: str
@@ -70,6 +71,26 @@ class Room:
     muted: bool
     volume: float
     disabled: bool = False
+    # The zones of a combined room.
+    zones: tuple[Room, ...] = ()
+    subentry_id: str | None = None
+
+    @property
+    def key(self) -> str:
+        """Return what identifies the room, also after a restart."""
+        if self.subentry_id:
+            return f"room_{self.subentry_id}"
+        return f"zone_{self.id}"
+
+    @property
+    def zone_ids(self) -> list[int]:
+        """Return the zones the room consists of."""
+        return [zone.id for zone in self.zones] or [self.id]
+
+    @property
+    def is_split(self) -> bool:
+        """Return whether the zones of the room hear different things."""
+        return len({zone.source_id for zone in self.zones}) > 1
 
     @property
     def is_on(self) -> bool:
@@ -86,6 +107,33 @@ class AmpliPiState:
     sources: dict[int, Source]
     rooms: dict[int, Room]
     streams: dict[int, Stream]
+    # Every zone on its own, whatever is combined in rooms.
+    zones: dict[int, Room]
+
+    def combined(self, rooms: Iterable[Mapping[str, Any]]) -> AmpliPiState:
+        """Return the state with some zones shown as one room."""
+        result = dict(self.rooms)
+        for wanted in rooms:
+            zones = tuple(
+                result[i]
+                for i in sorted(wanted["zones"])
+                if i in result and not result[i].disabled and not result[i].zones
+            )
+            if len(zones) < 2:
+                continue
+            on = [zone for zone in zones if zone.is_on]
+            for zone in zones:
+                del result[zone.id]
+            result[zones[0].id] = Room(
+                id=zones[0].id,
+                name=wanted["name"],
+                source_id=on[0].source_id if on else NO_SOURCE,
+                muted=all(zone.muted for zone in on or zones),
+                volume=sum(zone.volume for zone in zones) / len(zones),
+                zones=zones,
+                subentry_id=wanted["subentry_id"],
+            )
+        return replace(self, rooms=dict(sorted(result.items())))
 
     def stream_for(self, room: Room) -> Stream | None:
         """Return the stream a room is listening to."""
@@ -164,6 +212,17 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
                 art_id=playing.get("art_id") or None,
             ),
         )
+    zones = {
+        raw["id"]: Room(
+            id=raw["id"],
+            name=raw["name"],
+            source_id=raw["source_id"],
+            muted=raw["mute"],
+            volume=raw["vol_f"],
+            disabled=raw.get("disabled", False),
+        )
+        for raw in data["zones"]
+    }
     return AmpliPiState(
         uid=info["uid"],
         version=info["version"],
@@ -176,16 +235,7 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
             )
             for raw in data["sources"]
         },
-        rooms={
-            raw["id"]: Room(
-                id=raw["id"],
-                name=raw["name"],
-                source_id=raw["source_id"],
-                muted=raw["mute"],
-                volume=raw["vol_f"],
-                disabled=raw.get("disabled", False),
-            )
-            for raw in data["zones"]
-        },
+        rooms=zones,
+        zones=zones,
         streams=streams,
     )

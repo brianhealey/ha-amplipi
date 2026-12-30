@@ -72,14 +72,14 @@ async def async_setup_entry(
 
     @callback
     def add_new_rooms() -> None:
-        new = {
-            room.id
-            for room in coordinator.data.rooms.values()
-            if not room.disabled and room.id not in known
-        }
-        if new:
-            known.update(new)
-            async_add_entities(AmpliPiRoom(coordinator, i) for i in sorted(new))
+        for room in coordinator.data.rooms.values():
+            if room.disabled or room.id in known:
+                continue
+            known.add(room.id)
+            async_add_entities(
+                [AmpliPiRoom(coordinator, room.id)],
+                config_subentry_id=room.subentry_id,
+            )
 
     add_new_rooms()
     entry.async_on_unload(coordinator.async_add_listener(add_new_rooms))
@@ -97,7 +97,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
     def __init__(self, coordinator: AmpliPiCoordinator, room_id: int) -> None:
         """Initialize the room."""
         super().__init__(coordinator, room_id)
-        self._attr_unique_id = f"{coordinator.data.uid}_zone_{room_id}"
+        self._attr_unique_id = f"{coordinator.data.uid}_{self.room.key}"
         # The default would repeat the name of a room that is also an area.
         self.entity_id = f"{MP_DOMAIN}.{slugify(self.room.name)}"
         self._refresh()
@@ -207,7 +207,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         registry = er.async_get(self.coordinator.hass)
         uid = self.coordinator.data.uid
         ids = [
-            registry.async_get_entity_id(MP_DOMAIN, DOMAIN, f"{uid}_zone_{room.id}")
+            registry.async_get_entity_id(MP_DOMAIN, DOMAIN, f"{uid}_{room.key}")
             for room in self.coordinator.group_of(self.room)
         ]
         return [entity_id for entity_id in ids if entity_id is not None]
@@ -216,7 +216,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         """Let other rooms hear what this room hears."""
         registry = er.async_get(self.hass)
         rooms = {
-            f"{self.coordinator.data.uid}_zone_{room.id}": room.id
+            f"{self.coordinator.data.uid}_{room.key}": room.id
             for room in self.coordinator.data.rooms.values()
             if not room.disabled
         }
@@ -340,7 +340,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         coordinator = self.coordinator
         state = coordinator.data
         current = state.stream_for(self.room)
-        if current is not None and current.id == stream.id:
+        if current is not None and current.id == stream.id and not self.room.is_split:
             return
         rooms = {room.id for room in coordinator.group_of(self.room)}
         try:
@@ -433,9 +433,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
     async def _update_rooms(
         self, room_ids: set[int] | frozenset[int], **changes: object
     ) -> None:
-        await self.coordinator.send(
-            self.coordinator.client.update_rooms(room_ids, **changes)
-        )
+        await self.coordinator.update_rooms(room_ids, **changes)
 
 
 def _state(is_on: bool, stream: Stream | None) -> MediaPlayerState:
