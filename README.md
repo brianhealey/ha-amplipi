@@ -25,6 +25,26 @@ A room with more than one pair of speakers can use several zones. **Add combined
 
 If a player that Home Assistant knows is connected to an analog input, such as a Sonos Port, choose it under **Settings > Devices & services > AmpliPi > Configure**. Rooms that listen to that input then show its song and pass on its buttons.
 
+### Announcements
+
+Text to speech and any `media_player.play_media` action with `announce: true` play over the music, which then continues as before. Rooms announced to in one action hear it together. Each room uses its own volume unless you give one, in percent:
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: [media_player.kitchen, media_player.study]
+data:
+  announce: true
+  media_content_type: music
+  media_content_id: media-source://media_source/local/doorbell.mp3
+  extra:
+    volume: 35
+```
+
+If the AmpliPi has only one path for digital music and it is in use, other rooms on that path are silent for the moment of the announcement.
+
+Without `announce`, the same action plays a file, a station or, by its name, one of the AmpliPi's own sources.
+
 ## Requirements
 
 - Home Assistant 2026.12 or later.

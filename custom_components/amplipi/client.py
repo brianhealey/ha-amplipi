@@ -14,6 +14,8 @@ from .models import AmpliPiState, parse_state
 REQUEST_TIMEOUT = ClientTimeout(total=10)
 # The feed sends something at least every 15 seconds.
 FEED_TIMEOUT = ClientTimeout(total=None, sock_connect=10, sock_read=40)
+# The AmpliPi first downloads and converts the audio.
+ANNOUNCE_TIMEOUT = ClientTimeout(total=75)
 MAX_EVENT = 4 * 1024 * 1024
 
 
@@ -67,6 +69,28 @@ class AmpliPiClient:
         """Send play, pause, next and so on to a stream."""
         return await self._request("POST", f"/api/streams/{stream_id}/{command}")
 
+    async def announce(
+        self, url: str, zone_ids: Iterable[int], volume: float | None
+    ) -> AmpliPiState:
+        """Play a sound over whatever plays, then put everything back.
+
+        Returns once the AmpliPi has the sound; they play one after another.
+        """
+        how = {"keep_volume": True} if volume is None else {"vol_f": volume}
+        body = {"media": url, "zones": sorted(zone_ids), "wait": False, **how}
+        return await self._request("POST", "/api/announce", body, ANNOUNCE_TIMEOUT)
+
+    async def create_temporary_stream(
+        self, name: str, kind: str, config: dict[str, Any]
+    ) -> AmpliPiState:
+        """Add a stream that the AmpliPi removes once it is not used any more."""
+        body = {"name": name, "type": kind, "config": {**config, "temporary": True}}
+        return await self._request("POST", "/api/stream", body)
+
+    async def delete_stream(self, stream_id: int) -> AmpliPiState:
+        """Remove a stream."""
+        return await self._request("DELETE", f"/api/streams/{stream_id}")
+
     async def get_art(self, stream_id: int) -> tuple[bytes, str]:
         """Return the artwork of what a stream is playing, and its type."""
         try:
@@ -82,14 +106,18 @@ class AmpliPiClient:
             raise AmpliPiConnectionError(str(err) or type(err).__name__) from err
 
     async def _request(
-        self, method: str, path: str, body: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        limit: ClientTimeout = REQUEST_TIMEOUT,
     ) -> AmpliPiState:
         try:
             async with self._session.request(
                 method,
                 self._base.with_path(path),
                 json=body,
-                timeout=REQUEST_TIMEOUT,
+                timeout=limit,
                 allow_redirects=False,
             ) as response:
                 raw = await response.text()

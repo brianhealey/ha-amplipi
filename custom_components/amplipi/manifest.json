@@ -5,10 +5,11 @@
   "config_flow": true,
   "documentation": "https://github.com/brianhealey/ha-amplipi",
   "integration_type": "hub",
+  "dependencies": ["media_source"],
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/brianhealey/ha-amplipi/issues",
   "loggers": ["custom_components.amplipi"],
   "requirements": [],
-  "version": "0.4.0",
+  "version": "0.5.0",
   "zeroconf": ["_amplipi._tcp.local."]
 }

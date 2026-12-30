@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -21,8 +22,17 @@ type AmpliPiConfigEntry = ConfigEntry[AmpliPiCoordinator]
 # Changes arrive on the event feed. The AmpliPi drops events for a reader that
 # falls behind, so an occasional full read catches anything missed.
 FALLBACK_INTERVAL = timedelta(seconds=60)
+ANNOUNCE_GATHER = 0.05
 RECONNECT_MIN = 1.0
 RECONNECT_MAX = 30.0
+
+
+@dataclass(slots=True)
+class Announcement:
+    """A message that is about to be sent."""
+
+    room_ids: set[int] = field(default_factory=set)
+    task: asyncio.Task[None] = field(init=False)
 
 
 class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
@@ -52,6 +62,8 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
         self._idle_groups: list[frozenset[int]] = []
         # How much louder or softer than its room each combined zone is.
         self._balance: dict[int, float] = {}
+        # Announcements that more rooms can still join.
+        self._announcements: dict[tuple[str, float | None], Announcement] = {}
 
     def group_of(self, room: Room) -> list[Room]:
         """Return the rooms that act together with this one, itself included."""
@@ -145,6 +157,39 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
         for level, zone_ids in updates.items():
             extra = {} if level is None else {"vol_f": level}
             await self.send(self.client.update_rooms(zone_ids, **changes, **extra))
+
+    async def announce(
+        self,
+        room_id: int,
+        media_id: str,
+        volume: float | None,
+        resolve: Callable[[], Awaitable[str]],
+    ) -> None:
+        """Announce in a room.
+
+        Home Assistant asks every room by itself. Rooms that get the same message
+        at the same moment must hear it together, not one after another.
+        """
+        key = (media_id, volume)
+        if (announcement := self._announcements.get(key)) is None:
+
+            async def play(this: Announcement) -> None:
+                try:
+                    await asyncio.sleep(ANNOUNCE_GATHER)
+                finally:
+                    del self._announcements[key]
+                url = await resolve()
+                rooms = [self.data.rooms[i] for i in this.room_ids]
+                zone_ids = [zone_id for room in rooms for zone_id in room.zone_ids]
+                await self.send(self.client.announce(url, zone_ids, volume))
+
+            announcement = self._announcements[key] = Announcement()
+            announcement.task = self.config_entry.async_create_task(
+                self.hass, play(announcement), f"{DOMAIN} announcement"
+            )
+        announcement.room_ids.add(room_id)
+        # One room's caller giving up must not silence the others.
+        await asyncio.shield(announcement.task)
 
     async def send(self, command: Awaitable[AmpliPiState]) -> AmpliPiState:
         """Run a command and show its result at once."""

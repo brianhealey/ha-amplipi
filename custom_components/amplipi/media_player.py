@@ -2,26 +2,33 @@
 
 from __future__ import annotations
 
-from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
+from typing import Any
+
+from homeassistant.components import media_source
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_ANNOUNCE,
+    ATTR_MEDIA_EXTRA,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
     RepeatMode,
+    async_process_play_media_url,
 )
+from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
 from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import slugify
+from yarl import URL
 
 from .client import AmpliPiError
 from .const import DOMAIN, LOGGER
@@ -42,6 +49,8 @@ ALWAYS = (
     | MediaPlayerEntityFeature.TURN_ON
     | MediaPlayerEntityFeature.TURN_OFF
     | MediaPlayerEntityFeature.GROUPING
+    | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
 )
 COMMANDS = {
     "play": MediaPlayerEntityFeature.PLAY,
@@ -53,6 +62,7 @@ COMMANDS = {
     "shuffle": MediaPlayerEntityFeature.SHUFFLE_SET,
     "repeat": MediaPlayerEntityFeature.REPEAT_SET,
 }
+RADIO_BROWSER = "media-source://radio_browser/"
 REPEAT = {"one": RepeatMode.ONE, "all": RepeatMode.ALL}
 STATES = {
     "playing": MediaPlayerState.PLAYING,
@@ -372,6 +382,59 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         for old in {state.rooms[i].source_id for i in rooms} - {plan.source_id}:
             await self._stop_if_unheard(old)
 
+    async def async_play_media(
+        self, media_type: MediaType | str, media_id: str, **kwargs: Any
+    ) -> None:
+        """Play a file, a station or one of the AmpliPi's own sources."""
+        extra = kwargs.get(ATTR_MEDIA_EXTRA) or {}
+
+        async def resolve() -> str:
+            url = media_id
+            if media_source.is_media_source_id(media_id):
+                media = await media_source.async_resolve_media(
+                    self.hass, media_id, self.entity_id
+                )
+                url = media.url
+            url = async_process_play_media_url(self.hass, url)
+            if not url.startswith(("http://", "https://")):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="cannot_play",
+                    translation_placeholders={"media": media_id},
+                )
+            return url
+
+        if kwargs.get(ATTR_MEDIA_ANNOUNCE):
+            await self.coordinator.announce(
+                self.room_id, media_id, _announce_volume(extra), resolve
+            )
+            return
+        if media_id in self.coordinator.data.playable_streams():
+            await self.async_select_source(media_id)
+            return
+
+        url = await resolve()
+        metadata = extra.get("metadata") or {}
+        title = extra.get("title") or metadata.get("title") or _title(url)
+        # A station is started again if it drops out; a file ends.
+        if media_type == MediaType.CHANNEL or media_id.startswith(RADIO_BROWSER):
+            kind, config = "internet_radio", {"url": url}
+        else:
+            kind, config = "file_player", {"path": url}
+        async with self.coordinator.routing_lock:
+            known = set(self.coordinator.data.streams)
+            state = await self.coordinator.send(
+                self.coordinator.client.create_temporary_stream(title, kind, config)
+            )
+            stream = state.streams[max(set(state.streams) - known)]
+            try:
+                await self._play(stream, title)
+            except HomeAssistantError:
+                await self.coordinator.send(
+                    self.coordinator.client.delete_stream(stream.id)
+                )
+                raise
+
     async def async_media_play(self) -> None:
         """Resume."""
         await self._command("play", "media_play")
@@ -434,6 +497,27 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         self, room_ids: set[int] | frozenset[int], **changes: object
     ) -> None:
         await self.coordinator.update_rooms(room_ids, **changes)
+
+
+def _announce_volume(extra: dict[str, Any]) -> float | None:
+    """Return the volume to announce at, given in percent as for Sonos."""
+    if (volume := extra.get("volume")) is None:
+        return None
+    try:
+        level = float(volume) / 100
+    except TypeError, ValueError:
+        level = -1
+    if not 0 <= level <= 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="announce_volume"
+        )
+    return level
+
+
+def _title(url: str) -> str:
+    """Return a readable name for an address."""
+    parsed = URL(url)
+    return parsed.name.rpartition(".")[0] or parsed.name or parsed.host or "Music"
 
 
 def _state(is_on: bool, stream: Stream | None) -> MediaPlayerState:

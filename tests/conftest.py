@@ -95,6 +95,9 @@ class FakeAmpliPi:
         self.app.router.add_patch("/api/zones", self._zones)
         self.app.router.add_patch("/api/sources/{id}", self._source)
         self.app.router.add_get("/api/streams/{id}/art", self._art)
+        self.app.router.add_post("/api/announce", self._announce)
+        self.app.router.add_post("/api/stream", self._create)
+        self.app.router.add_delete("/api/streams/{id}", self._delete)
         self.app.router.add_post("/api/streams/{id}/{cmd}", self._command)
 
     def zone(self, name: str) -> dict[str, Any]:
@@ -172,6 +175,24 @@ class FakeAmpliPi:
         body = await request.json()
         source = self.state["sources"][int(request.match_info["id"])]
         return await self._change(request, body, lambda: source.update(body))
+
+    async def _announce(self, request: web.Request) -> web.Response:
+        return await self._change(request, await request.json(), lambda: None)
+
+    async def _create(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        sid = max(s["id"] for s in self.state["streams"]) + 1000
+        stream = {"id": sid, "disabled": False, "info": {"state": "playing"}, **body}
+        return await self._change(
+            request, body, lambda: self.state["streams"].append(stream)
+        )
+
+    async def _delete(self, request: web.Request) -> web.Response:
+        def change() -> None:
+            sid = int(request.match_info["id"])
+            self.state["streams"] = [s for s in self.state["streams"] if s["id"] != sid]
+
+        return await self._change(request, None, change)
 
     async def _command(self, request: web.Request) -> web.Response:
         return await self._change(request, None, lambda: None)

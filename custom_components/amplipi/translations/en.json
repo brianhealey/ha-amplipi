@@ -63,6 +63,12 @@
     },
     "cannot_join": {
       "message": "{entity_id} cannot join this group. Only rooms of the same AmpliPi can play together."
+    },
+    "cannot_play": {
+      "message": "{media} cannot be played. Give a web address, something from the media browser, or the name of a source."
+    },
+    "announce_volume": {
+      "message": "The volume of an announcement is a percentage from 0 to 100."
     }
   },
   "options": {

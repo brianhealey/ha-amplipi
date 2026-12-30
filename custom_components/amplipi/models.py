@@ -42,6 +42,8 @@ class Stream:
     name: str
     type: str
     disabled: bool = False
+    # Made to play one thing, so not something to choose.
+    temporary: bool = False
     input_index: int | None = None
     playback: Playback = field(default_factory=Playback)
 
@@ -160,7 +162,7 @@ class AmpliPiState:
         """Return the streams a room can choose, by unique display name."""
         result: dict[str, Stream] = {}
         for stream in self.streams.values():
-            if stream.disabled or stream.type in UNSUPPORTED_TYPES:
+            if stream.disabled or stream.temporary or stream.type in UNSUPPORTED_TYPES:
                 continue
             if stream.is_analog:
                 source = self.sources.get(stream.input_index or 0)
@@ -179,9 +181,47 @@ def _stream_id(value: str) -> int | None:
     return int(number) if prefix == "stream" and number.isdigit() else None
 
 
+def _without_announcement(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the state as it will be again when the announcement is over.
+
+    Rooms would otherwise seem to change what they play for a few seconds, which
+    sets off automations. What someone changed meanwhile is shown as it is.
+    """
+    announcement = data["announcement"]
+    stream_id = announcement["stream_id"]
+    changed = {zone["id"]: zone for zone in announcement["zones"]}
+
+    def room(raw: dict[str, Any]) -> dict[str, Any]:
+        if (zone := changed.get(raw["id"])) is None:
+            return raw
+        before, during, raw = zone["before"], zone["during"], dict(raw)
+        if raw["vol"] == during["vol"]:
+            low, high = raw.get("vol_min", -80), raw.get("vol_max", 0)
+            raw["vol_f"] = (before["vol"] - low) / ((high - low) or 1)
+        if raw["source_id"] == during["source_id"]:
+            raw["source_id"] = before["source_id"]
+            if raw["mute"] == during["mute"]:
+                raw["mute"] = before["mute"]
+        return raw
+
+    def source(raw: dict[str, Any]) -> dict[str, Any]:
+        if _stream_id(raw.get("input") or "") != stream_id:
+            return raw
+        return {**raw, "input": announcement.get("input", "")}
+
+    return {
+        **data,
+        "zones": [room(raw) for raw in data["zones"]],
+        "sources": [source(raw) for raw in data["sources"]],
+        "streams": [s for s in data.get("streams") or [] if s["id"] != stream_id],
+    }
+
+
 def parse_state(data: dict[str, Any]) -> AmpliPiState:
     """Convert the API's JSON. Raises KeyError or ValueError if it is not one."""
     info = data["info"]
+    if data.get("announcement"):
+        data = _without_announcement(data)
     streams: dict[int, Stream] = {}
     for raw in data.get("streams") or []:
         playing = raw.get("info") or {}
@@ -191,6 +231,8 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
             name=raw["name"],
             type=raw["type"],
             disabled=bool(raw.get("disabled")),
+            temporary=raw.get("temporary", (raw.get("config") or {}).get("temporary"))
+            is True,
             # The event feed gives the index; the full state has it in config.
             input_index=raw.get("input_index", (raw.get("config") or {}).get("index")),
             playback=Playback(
