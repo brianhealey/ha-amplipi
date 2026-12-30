@@ -13,7 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .client import AmpliPiClient, AmpliPiConnectionError, AmpliPiError
 from .const import DOMAIN, LOGGER
-from .models import AmpliPiState
+from .models import AmpliPiState, Room
 
 type AmpliPiConfigEntry = ConfigEntry[AmpliPiCoordinator]
 
@@ -46,6 +46,32 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
         self.client = client
         # Choosing a source takes several requests that must not interleave.
         self.routing_lock = asyncio.Lock()
+        # Rooms joined while nothing plays. The AmpliPi has no notion of that:
+        # there, rooms are together only by hearing the same source.
+        self._idle_groups: list[frozenset[int]] = []
+
+    def group_of(self, room: Room) -> list[Room]:
+        """Return the rooms that act together with this one, itself included."""
+        state = self.data
+        if not room.is_on or state.stream_for(room) is not None:
+            return state.group_of(room)
+        for group in self._idle_groups:
+            if room.id in group:
+                rooms = [state.rooms[i] for i in sorted(group) if i in state.rooms]
+                return [r for r in rooms if r.source_id == room.source_id]
+        return [room]
+
+    def set_idle_group(self, room_ids: set[int]) -> None:
+        """Remember rooms joined while nothing plays."""
+        self.forget_idle_group(room_ids)
+        if len(room_ids) > 1:
+            self._idle_groups.append(frozenset(room_ids))
+
+    def forget_idle_group(self, room_ids: set[int]) -> None:
+        """Take rooms out of the group they were in."""
+        self._idle_groups = [
+            rest for group in self._idle_groups if len(rest := group - room_ids) > 1
+        ]
 
     async def _async_update_data(self) -> AmpliPiState:
         try:

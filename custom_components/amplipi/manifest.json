@@ -9,6 +9,6 @@
   "issue_tracker": "https://github.com/brianhealey/ha-amplipi/issues",
   "loggers": ["custom_components.amplipi"],
   "requirements": [],
-  "version": "0.2.0",
+  "version": "0.3.0",
   "zeroconf": ["_amplipi._tcp.local."]
 }

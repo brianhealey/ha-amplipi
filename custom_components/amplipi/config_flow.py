@@ -5,13 +5,22 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .client import AmpliPiClient, AmpliPiError, NotAnAmpliPiError
-from .const import DEFAULT_PORT, DOMAIN, LOGGER
+from .const import CONF_LINKED_INPUTS, DEFAULT_PORT, DOMAIN, LOGGER
 
 TITLE = "AmpliPi"
 
@@ -24,6 +33,12 @@ class AmpliPiConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the flow."""
         self._found: dict[str, Any] = {}
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> AmpliPiOptionsFlow:
+        """Return the options flow."""
+        return AmpliPiOptionsFlow()
 
     async def _probe(self, data: dict[str, Any]) -> tuple[str | None, dict[str, str]]:
         """Return the unit's id, or the errors to show."""
@@ -104,6 +119,57 @@ class AmpliPiConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=_schema(user_input or dict(entry.data)),
             errors=errors,
+        )
+
+
+class AmpliPiOptionsFlow(OptionsFlowWithReload):
+    """Say what is connected to the analog inputs."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the player behind each input."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        state = self.config_entry.runtime_data.data
+        # Labelled by name, as people know the inputs; stored by ID.
+        inputs = {
+            name: stream.id
+            for name, stream in state.playable_streams().items()
+            if stream.is_analog
+        }
+        if not inputs:
+            return self.async_abort(reason="no_inputs")
+        if user_input is not None:
+            return self.async_create_entry(
+                data={
+                    CONF_LINKED_INPUTS: {
+                        str(inputs[name]): entity_id
+                        for name, entity_id in user_input.items()
+                        if entity_id
+                    }
+                }
+            )
+
+        registry = er.async_get(self.hass)
+        own = [e.entity_id for e in registry.entities.values() if e.platform == DOMAIN]
+        selector = EntitySelector(
+            EntitySelectorConfig(
+                filter={"domain": "media_player"}, exclude_entities=own
+            )
+        )
+        linked = self.config_entry.options.get(CONF_LINKED_INPUTS, {})
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        name,
+                        description={"suggested_value": linked.get(str(stream_id))},
+                    ): selector
+                    for name, stream_id in inputs.items()
+                }
+            ),
         )
 
 

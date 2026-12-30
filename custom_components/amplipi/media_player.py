@@ -11,15 +11,23 @@ from homeassistant.components.media_player import (
     MediaType,
     RepeatMode,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import slugify
 
 from .client import AmpliPiError
 from .const import DOMAIN, LOGGER
 from .coordinator import AmpliPiConfigEntry, AmpliPiCoordinator
 from .entity import AmpliPiRoomEntity
+from .linked import LinkedPlayer, linked_entities
 from .models import NO_SOURCE, Playback, Stream
 from .routing import NoFreeSourceError, plan_route
 
@@ -33,6 +41,7 @@ ALWAYS = (
     | MediaPlayerEntityFeature.SELECT_SOURCE
     | MediaPlayerEntityFeature.TURN_ON
     | MediaPlayerEntityFeature.TURN_OFF
+    | MediaPlayerEntityFeature.GROUPING
 )
 COMMANDS = {
     "play": MediaPlayerEntityFeature.PLAY,
@@ -83,6 +92,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
     _attr_media_content_type = MediaType.MUSIC
     _attr_volume_step = 0.03
+    _linked: LinkedPlayer | None = None
 
     def __init__(self, coordinator: AmpliPiCoordinator, room_id: int) -> None:
         """Initialize the room."""
@@ -91,6 +101,28 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         # The default would repeat the name of a room that is also an area.
         self.entity_id = f"{MP_DOMAIN}.{slugify(self.room.name)}"
         self._refresh()
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the players linked to inputs."""
+        await super().async_added_to_hass()
+        if linked := set(linked_entities(self.coordinator.config_entry).values()):
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, linked, self._handle_linked_update
+                )
+            )
+        self._refresh()
+
+    @callback
+    def _handle_linked_update(self, event: Event[EventStateChangedData]) -> None:
+        if self._linked is not None or self._stream_is_analog:
+            self._refresh()
+            self.async_write_ha_state()
+
+    @property
+    def _stream_is_analog(self) -> bool:
+        stream = self.coordinator.data.stream_for(self.room)
+        return stream is not None and stream.is_analog
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -142,6 +174,122 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
                 features |= feature
         self._attr_supported_features = features
 
+        self._attr_group_members = self._group_entity_ids()
+        self._linked = LinkedPlayer.find(
+            self.coordinator.hass, self.coordinator.config_entry, stream
+        )
+        if self._linked is not None:
+            self._show_linked(self._linked)
+
+    def _show_linked(self, linked: LinkedPlayer) -> None:
+        """Show what the player behind an analog input plays."""
+        self._attr_state = linked.state
+        self._attr_supported_features |= linked.features
+        if linked.state is MediaPlayerState.IDLE:
+            return
+        self._attr_media_title = linked.attribute("media_title")
+        self._attr_media_artist = linked.attribute("media_artist")
+        self._attr_media_album_name = linked.attribute("media_album_name")
+        self._attr_media_channel = linked.attribute("media_channel")
+        self._attr_media_duration = linked.attribute("media_duration")
+        self._attr_media_position = linked.attribute("media_position")
+        self._attr_media_position_updated_at = linked.attribute(
+            "media_position_updated_at"
+        )
+        self._attr_shuffle = linked.attribute("shuffle")
+        self._attr_repeat = linked.attribute("repeat")
+        self._attr_media_image_hash = linked.image_hash
+
+    def _group_entity_ids(self) -> list[str]:
+        """Return the players of the rooms grouped with this one, it included."""
+        if not self.room.is_on:
+            return []
+        registry = er.async_get(self.coordinator.hass)
+        uid = self.coordinator.data.uid
+        ids = [
+            registry.async_get_entity_id(MP_DOMAIN, DOMAIN, f"{uid}_zone_{room.id}")
+            for room in self.coordinator.group_of(self.room)
+        ]
+        return [entity_id for entity_id in ids if entity_id is not None]
+
+    async def async_join_players(self, group_members: list[str]) -> None:
+        """Let other rooms hear what this room hears."""
+        registry = er.async_get(self.hass)
+        rooms = {
+            f"{self.coordinator.data.uid}_zone_{room.id}": room.id
+            for room in self.coordinator.data.rooms.values()
+            if not room.disabled
+        }
+        joining: set[int] = set()
+        for entity_id in group_members:
+            entry = registry.async_get(entity_id)
+            if (
+                entry is None
+                or entry.platform != DOMAIN
+                or (room_id := rooms.get(entry.unique_id)) is None
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="cannot_join",
+                    translation_placeholders={"entity_id": entity_id},
+                )
+            joining.add(room_id)
+        joining.discard(self.room_id)
+
+        async with self.coordinator.routing_lock:
+            state = self.coordinator.data
+            group = {room.id for room in self.coordinator.group_of(self.room)}
+            joining -= group
+            if not joining:
+                return
+            source_id = self.room.source_id
+            playing = state.stream_for(self.room) is not None
+            moving = set(joining)
+            if not self.room.is_on:
+                source_id = self._idle_source()
+                moving.add(self.room_id)
+            left = {state.rooms[i].source_id for i in moving} - {source_id, NO_SOURCE}
+
+            # A room that was silent should be heard now. One that was muted
+            # while playing stays muted.
+            silent = {i for i in moving if not state.stream_for(state.rooms[i])}
+            if silent:
+                await self._update_rooms(silent, source_id=source_id, mute=False)
+            if moving - silent:
+                await self._update_rooms(moving - silent, source_id=source_id)
+            self.coordinator.forget_idle_group(joining)
+            if not playing:
+                self.coordinator.set_idle_group(group | moving)
+                self.coordinator.async_update_listeners()
+            for old in left:
+                await self._stop_if_unheard(old)
+
+    async def async_unjoin_player(self) -> None:
+        """Leave the group. The other rooms play on, this one is off."""
+        async with self.coordinator.routing_lock:
+            if len(self.coordinator.group_of(self.room)) < 2:
+                return
+            self.coordinator.forget_idle_group({self.room_id})
+            await self._update_rooms({self.room_id}, source_id=NO_SOURCE)
+
+    def _idle_source(self) -> int:
+        """Return a source that plays nothing."""
+        for source in self.coordinator.data.sources.values():
+            if source.stream_id is None:
+                return source.id
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="choose_source"
+        )
+
+    async def _stop_if_unheard(self, source_id: int) -> None:
+        """Do not leave music running for nobody."""
+        state = self.coordinator.data
+        source = state.sources.get(source_id)
+        if source and source.stream_id is not None and not state.rooms_on(source_id):
+            await self.coordinator.send(
+                self.coordinator.client.set_source_stream(source_id, None)
+            )
+
     async def async_set_volume_level(self, volume: float) -> None:
         """Set the volume."""
         await self._update_rooms({self.room_id}, vol_f=volume)
@@ -153,26 +301,19 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
     async def async_turn_off(self) -> None:
         """Disconnect the room, and stop its music if nobody else listens."""
         async with self.coordinator.routing_lock:
-            state = self.coordinator.data
-            room = self.room
+            old = self.room.source_id
+            self.coordinator.forget_idle_group({self.room_id})
             await self._update_rooms({self.room_id}, source_id=NO_SOURCE)
-            if state.stream_for(room) and state.rooms_on(room.source_id) == [room]:
-                await self.coordinator.send(
-                    self.coordinator.client.set_source_stream(room.source_id, None)
-                )
+            await self._stop_if_unheard(old)
 
     async def async_turn_on(self) -> None:
         """Connect the room, quietly, to a path that plays nothing."""
         async with self.coordinator.routing_lock:
             if self.room.is_on:
                 return
-            state = self.coordinator.data
-            idle = [s.id for s in state.sources.values() if s.stream_id is None]
-            if not idle:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN, translation_key="choose_source"
-                )
-            await self._update_rooms({self.room_id}, source_id=idle[0], mute=False)
+            await self._update_rooms(
+                {self.room_id}, source_id=self._idle_source(), mute=False
+            )
 
     async def async_select_source(self, source: str) -> None:
         """Play a stream in this room and the rooms grouped with it."""
@@ -201,7 +342,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
         current = state.stream_for(self.room)
         if current is not None and current.id == stream.id:
             return
-        rooms = {room.id for room in state.group_of(self.room)}
+        rooms = {room.id for room in coordinator.group_of(self.room)}
         try:
             plan = plan_route(state, stream, rooms)
         except NoFreeSourceError as err:
@@ -227,49 +368,48 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
             changes["mute"] = False
         await self._update_rooms(rooms, **changes)
 
-        # Do not leave the old music running for nobody.
-        old = state.rooms[self.room_id].source_id
-        if (
-            current is not None
-            and old != plan.source_id
-            and not coordinator.data.rooms_on(old)
-        ):
-            await coordinator.send(coordinator.client.set_source_stream(old, None))
+        coordinator.forget_idle_group(rooms)
+        for old in {state.rooms[i].source_id for i in rooms} - {plan.source_id}:
+            await self._stop_if_unheard(old)
 
     async def async_media_play(self) -> None:
         """Resume."""
-        await self._command("play")
+        await self._command("play", "media_play")
 
     async def async_media_pause(self) -> None:
         """Pause."""
-        await self._command("pause")
+        await self._command("pause", "media_pause")
 
     async def async_media_stop(self) -> None:
         """Stop."""
-        await self._command("stop")
+        await self._command("stop", "media_stop")
 
     async def async_media_next_track(self) -> None:
         """Skip to the next track."""
-        await self._command("next")
+        await self._command("next", "media_next_track")
 
     async def async_media_previous_track(self) -> None:
         """Go back a track."""
-        await self._command("prev")
+        await self._command("prev", "media_previous_track")
 
     async def async_media_seek(self, position: float) -> None:
         """Jump to a position in the track."""
-        await self._command(f"seek={position}")
+        await self._command(f"seek={position}", "media_seek", seek_position=position)
 
     async def async_set_shuffle(self, shuffle: bool) -> None:
         """Turn shuffle on or off."""
-        await self._command(f"shuffle={'on' if shuffle else 'off'}")
+        await self._command(
+            f"shuffle={'on' if shuffle else 'off'}", "shuffle_set", shuffle=shuffle
+        )
 
     async def async_set_repeat(self, repeat: RepeatMode) -> None:
         """Set the repeat mode."""
-        await self._command(f"repeat={repeat.value}")
+        await self._command(f"repeat={repeat.value}", "repeat_set", repeat=repeat)
 
     async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
-        """Return the artwork, which the AmpliPi has for every source."""
+        """Return the artwork of what the room plays."""
+        if self._linked is not None:
+            return await self._linked.async_get_image()
         stream = self.coordinator.data.stream_for(self.room)
         if stream is None or stream.playback.art_id is None:
             return None, None
@@ -279,7 +419,11 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
             LOGGER.debug("No artwork for %s: %s", self.entity_id, err)
             return None, None
 
-    async def _command(self, command: str) -> None:
+    async def _command(self, command: str, service: str, **data: object) -> None:
+        """Press a button of what plays: a stream, or the player behind an input."""
+        if self._linked is not None:
+            await self._linked.async_call(service, self._context, **data)
+            return
         stream = self.coordinator.data.stream_for(self.room)
         if stream is not None:
             await self.coordinator.send(

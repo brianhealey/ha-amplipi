@@ -16,7 +16,12 @@ Each room shows the song, artist, album and artwork, and has the buttons its sou
 | Files | Yes | Play, pause, stop, next, previous, seek |
 | Bluetooth | Song only | Play, pause, stop, next, previous |
 | Internet radio | Song, if the station sends it | Play, stop |
-| FM radio, analog inputs | No | None |
+| FM radio | No | None |
+| Analog inputs | From the linked player | From the linked player |
+
+Rooms can be grouped like Sonos speakers: joining a room makes it hear what the first one hears, at its own volume. A room that leaves the group is turned off.
+
+If a player that Home Assistant knows is connected to an analog input, such as a Sonos Port, choose it under **Settings > Devices & services > AmpliPi > Configure**. Rooms that listen to that input then show its song and pass on its buttons.
 
 ## Requirements
 

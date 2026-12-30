@@ -8,7 +8,10 @@
       },
       "user": {
         "title": "Connect to an AmpliPi",
-        "data": { "host": "Host", "port": "Port" },
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
         "data_description": {
           "host": "The name or IP address of the AmpliPi.",
           "port": "The port of its web page, normally 80."
@@ -16,7 +19,10 @@
       },
       "reconfigure": {
         "title": "Change the address",
-        "data": { "host": "Host", "port": "Port" },
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
         "data_description": {
           "host": "The name or IP address of the AmpliPi.",
           "port": "The port of its web page, normally 80."
@@ -37,11 +43,38 @@
     }
   },
   "exceptions": {
-    "cannot_connect": { "message": "The AmpliPi did not answer: {error}" },
-    "command_failed": { "message": "The AmpliPi could not do that: {error}" },
-    "choose_source": { "message": "Choose what to play to turn this room on." },
-    "unknown_source": { "message": "{source} is not available on this AmpliPi." },
-    "source_not_working": { "message": "{source} is not working: {error}" },
-    "no_free_source": { "message": "{source} cannot play now because the AmpliPi is busy playing something else in: {rooms}. Group this room with them, or turn them off first." }
+    "cannot_connect": {
+      "message": "The AmpliPi did not answer: {error}"
+    },
+    "command_failed": {
+      "message": "The AmpliPi could not do that: {error}"
+    },
+    "choose_source": {
+      "message": "Choose what to play to turn this room on."
+    },
+    "unknown_source": {
+      "message": "{source} is not available on this AmpliPi."
+    },
+    "source_not_working": {
+      "message": "{source} is not working: {error}"
+    },
+    "no_free_source": {
+      "message": "{source} cannot play now because the AmpliPi is busy playing something else in: {rooms}. Group this room with them, or turn them off first."
+    },
+    "cannot_join": {
+      "message": "{entity_id} cannot join this group. Only rooms of the same AmpliPi can play together."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Analog inputs",
+        "description": "If a player that Home Assistant knows is connected to an input, such as a Sonos Port, choose it here. Rooms that listen to the input then show its song and pass on its buttons."
+      }
+    },
+    "abort": {
+      "not_loaded": "The AmpliPi is not connected right now. Try again when it is.",
+      "no_inputs": "This AmpliPi has no analog inputs that can be used."
+    }
   }
 }
