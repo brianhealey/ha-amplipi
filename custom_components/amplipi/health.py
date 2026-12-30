@@ -25,6 +25,9 @@ class Health:
     amplifier_temperature: float | None = None
     power_supply_temperature: float | None = None
     processor_temperature: float | None = None
+    case_temperature: float | None = None
+    case_humidity: float | None = None
+    case_pressure: float | None = None
     fans_running: bool | None = None
     fan_problem: bool | None = None
     too_hot: bool | None = None
@@ -37,6 +40,14 @@ def parse_health(hardware: dict[str, Any], stats: dict[str, Any]) -> Health:
     temps = [u.get("temps") or {} for u in units]
     fans = [u["fans"] for u in units if u.get("fans")]
     thermal = stats.get("thermal") or {}
+    # The air inside, if the owner added sensors.
+    case = hardware.get("case") or {}
+    # The fans run on 12 V. Without it they cannot turn, whatever is asked of them.
+    unpowered = [
+        u for u in units if (u.get("power") or {}).get("pg_12v", True) is False
+    ]
+
+    turning = [u["fans"] for u in units if u.get("fans") and u not in unpowered]
 
     def hottest(*names: str) -> float | None:
         values = [t[name] for t in temps for name in names if name in t]
@@ -49,9 +60,12 @@ def parse_health(hardware: dict[str, Any], stats: dict[str, Any]) -> Health:
         amplifier_temperature=hottest("amp1_c", "amp2_c"),
         power_supply_temperature=hottest("psu1_c", "psu2_c"),
         processor_temperature=thermal.get("cpu_temp_c"),
-        fans_running=worst("on"),
-        fan_problem=worst("failed"),
-        too_hot=worst("over_temp"),
+        case_temperature=case.get("temperature_c"),
+        case_humidity=case.get("humidity_percent"),
+        case_pressure=case.get("pressure_hpa"),
+        fans_running=any(f.get("on") for f in turning) if fans else None,
+        fan_problem=bool(unpowered) or worst("failed"),
+        too_hot=case.get("level") == "hot" or worst("over_temp"),
         low_voltage=thermal.get("under_voltage"),
     )
 

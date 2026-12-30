@@ -55,7 +55,7 @@ An agent that may control Home Assistant gets tools to tell what plays in each r
 
 ### The AmpliPi itself
 
-The AmpliPi's own device shows its temperatures, power and fan problems, and whether a source cannot be used and why. It has a button for each preset saved on the AmpliPi and, if you set up an equalizer there, a switch for it. **Download diagnostics** gives a file for problem reports, without addresses or passwords.
+The AmpliPi's own device shows its temperatures (also of the air in the case, if you added an SHT4x or BMP390 sensor), power and fan problems, and whether a source cannot be used and why. It has a button for each preset saved on the AmpliPi and, if you set up an equalizer there, a switch for it. **Download diagnostics** gives a file for problem reports, without addresses or passwords.
 
 ### Play along with another player
 

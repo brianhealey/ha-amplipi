@@ -27,6 +27,36 @@ async def test_health(hass, amplipi, setup):
     assert state(hass, "binary_sensor.amplipi_low_voltage") == "off"
 
 
+async def test_air_in_the_case(hass, amplipi, setup):
+    temperature = "sensor.amplipi_case_temperature"
+    assert state(hass, temperature) is None
+    amplipi.hardware["case"] = {
+        "level": "normal",
+        "temperature_c": 31.4,
+        "humidity_percent": 38.2,
+        "pressure_hpa": 980.5,
+    }
+    await setup.runtime_data.health.async_refresh()
+    await hass.async_block_till_done()
+    assert state(hass, temperature) == "31.4"
+    assert state(hass, "sensor.amplipi_case_humidity") == "38.2"
+    assert state(hass, "sensor.amplipi_case_air_pressure") == "980.5"
+    assert state(hass, "binary_sensor.amplipi_too_hot") == "off"
+    amplipi.hardware["case"] = {"level": "hot", "temperature_c": 61}
+    await setup.runtime_data.health.async_refresh()
+    await hass.async_block_till_done()
+    assert state(hass, "binary_sensor.amplipi_too_hot") == "on"
+    assert state(hass, "sensor.amplipi_case_humidity") == "unknown"
+
+
+async def test_fans_without_power(hass, amplipi, setup):
+    amplipi.hardware["units"][0]["power"] = {"en_12v": False, "pg_12v": False}
+    await setup.runtime_data.health.async_refresh()
+    await hass.async_block_till_done()
+    assert state(hass, "binary_sensor.amplipi_fan_problem") == "on"
+    assert state(hass, "binary_sensor.amplipi_fans") == "off"
+
+
 async def test_music_works_without_health(hass, amplipi, entry):
     amplipi.hardware = []
     assert await hass.config_entries.async_setup(entry.entry_id)

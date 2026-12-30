@@ -152,6 +152,15 @@
       },
       "processor_temperature": {
         "name": "Processor temperature"
+      },
+      "case_temperature": {
+        "name": "Case temperature"
+      },
+      "case_humidity": {
+        "name": "Case humidity"
+      },
+      "case_pressure": {
+        "name": "Case air pressure"
       }
     },
     "switch": {
