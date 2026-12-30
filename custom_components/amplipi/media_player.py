@@ -8,12 +8,15 @@ from homeassistant.components import media_source
 from homeassistant.components.media_player import (
     ATTR_MEDIA_ANNOUNCE,
     ATTR_MEDIA_EXTRA,
+    BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
     RepeatMode,
+    SearchMedia,
+    SearchMediaQuery,
     async_process_play_media_url,
 )
 from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
@@ -30,6 +33,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import slugify
 from yarl import URL
 
+from .browse import async_browse, async_search, stream_from_id
 from .client import AmpliPiError
 from .const import DOMAIN, LOGGER
 from .coordinator import AmpliPiConfigEntry, AmpliPiCoordinator
@@ -51,6 +55,8 @@ ALWAYS = (
     | MediaPlayerEntityFeature.GROUPING
     | MediaPlayerEntityFeature.PLAY_MEDIA
     | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
+    | MediaPlayerEntityFeature.BROWSE_MEDIA
+    | MediaPlayerEntityFeature.SEARCH_MEDIA
 )
 COMMANDS = {
     "play": MediaPlayerEntityFeature.PLAY,
@@ -409,8 +415,8 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
                 self.room_id, media_id, _announce_volume(extra), resolve
             )
             return
-        if media_id in self.coordinator.data.playable_streams():
-            await self.async_select_source(media_id)
+        if found := stream_from_id(self.coordinator.data, media_id):
+            await self.async_select_source(found[0])
             return
 
         url = await resolve()
@@ -421,7 +427,15 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
             kind, config = "internet_radio", {"url": url}
         else:
             kind, config = "file_player", {"path": url}
+        is_station = kind == "internet_radio"
         async with self.coordinator.routing_lock:
+            # Rooms that want the same station share one path.
+            playing = self.coordinator.data.streams.get(
+                self.coordinator.stations.get(media_id, -1)
+            )
+            if is_station and playing is not None and not playing.playback.error:
+                await self._play(playing, title)
+                return
             known = set(self.coordinator.data.streams)
             state = await self.coordinator.send(
                 self.coordinator.client.create_temporary_stream(title, kind, config)
@@ -434,6 +448,20 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
                     self.coordinator.client.delete_stream(stream.id)
                 )
                 raise
+            if is_station:
+                self.coordinator.stations[media_id] = stream.id
+
+    async def async_browse_media(
+        self,
+        media_content_type: MediaType | str | None = None,
+        media_content_id: str | None = None,
+    ) -> BrowseMedia:
+        """Show what can be played."""
+        return await async_browse(self.hass, self.coordinator.data, media_content_id)
+
+    async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
+        """Find something to play."""
+        return await async_search(self.hass, self.coordinator.data, query)
 
     async def async_media_play(self) -> None:
         """Resume."""

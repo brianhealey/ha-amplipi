@@ -1,6 +1,10 @@
 {
   "domain": "amplipi",
   "name": "AmpliPi",
+  "after_dependencies": [
+    "llm",
+    "tts"
+  ],
   "codeowners": [
     "@brianhealey"
   ],
@@ -16,7 +20,7 @@
     "custom_components.amplipi"
   ],
   "requirements": [],
-  "version": "0.5.1",
+  "version": "0.6.0",
   "zeroconf": [
     "_amplipi._tcp.local."
   ]

@@ -62,6 +62,8 @@ class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
         self._idle_groups: list[frozenset[int]] = []
         # How much louder or softer than its room each combined zone is.
         self._balance: dict[int, float] = {}
+        # Stations that were started from the media browser, by media ID.
+        self.stations: dict[str, int] = {}
         # Announcements that more rooms can still join.
         self._announcements: dict[tuple[str, float | None], Announcement] = {}
 

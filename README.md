@@ -45,6 +45,14 @@ If the AmpliPi has only one path for digital music and it is in use, other rooms
 
 Without `announce`, the same action plays a file, a station or, by its name, one of the AmpliPi's own sources.
 
+### Browsing and searching
+
+The media browser of a room shows the AmpliPi's sources and Home Assistant's own media: local files, radio stations and so on. Search looks through all of them. Rooms that play the same station share it, so it takes up one path only.
+
+### Voice assistants and AI agents
+
+An agent that may control Home Assistant gets tools to tell what plays in each room, play a source, group rooms and take them apart, and make an announcement. "Play jazz here" uses the room of the voice assistant that heard it. An agent only sees and changes the rooms that you expose to it under **Settings > Voice assistants > Expose**. Rooms grouped with an exposed room follow what it plays.
+
 ## Requirements
 
 - Home Assistant 2026.12 or later.
