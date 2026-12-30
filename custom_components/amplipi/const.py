@@ -5,7 +5,7 @@ from typing import Final
 
 DOMAIN: Final = "amplipi"
 # The first AmpliPi software with everything that is used here.
-MIN_VERSION = (0, 6)
+MIN_VERSION = (0, 7)
 
 MANUFACTURER: Final = "MicroNova"
 DEFAULT_PORT: Final = 80

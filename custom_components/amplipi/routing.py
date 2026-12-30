@@ -44,7 +44,10 @@ def plan_route(state: AmpliPiState, stream: Stream, room_ids: set[int]) -> Plan:
     def others(source: Source) -> list[Room]:
         return [r for r in state.rooms_on(source.id) if r.id not in room_ids]
 
-    free = [s for s in candidates if s.stream_id is None or not others(s)]
+    free = [s for s in candidates if s.stream_id not in state.streams or not others(s)]
+    if not free:
+        # Rooms are on these, but none hears anything.
+        free = [s for s in candidates if state.streams[s.stream_id].is_silent]
     if not free:
         raise NoFreeSourceError([room for s in candidates for room in others(s)])
 

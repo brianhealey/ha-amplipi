@@ -1,5 +1,6 @@
 """The blueprint that lets rooms play along with a player on an input."""
 
+import asyncio
 import shutil
 from pathlib import Path
 
@@ -64,3 +65,41 @@ async def test_rooms_play_along(hass, amplipi, setup, tmp_path):
     await wait_for(lambda: state(hass, KITCHEN) == "off")
     assert attrs(hass, PATIO)["source"] == "Jazz"
     assert attrs(hass, STUDY)["source"] == "Radio"
+
+
+async def test_restart_does_not_start_rooms(hass, amplipi, setup, tmp_path):
+    await automation(hass, tmp_path)
+    hass.states.async_set(PORT, "unavailable")
+    await hass.async_block_till_done()
+    hass.states.async_set(PORT, "playing")
+    await asyncio.sleep(0.2)
+    assert state(hass, KITCHEN) == "off"
+
+
+async def test_rooms_go_off_after_a_restart_in_between(hass, amplipi, setup, tmp_path):
+    amplipi.listen(0, "Sonos", "Kitchen", "Study")
+    amplipi.listen(1, "Radio", "Patio")
+    amplipi.push()
+    await wait_for(lambda: state(hass, PATIO) != "off")
+    await automation(hass, tmp_path)
+    hass.states.async_set(PORT, "unavailable")
+    await hass.async_block_till_done()
+    await wait_for(lambda: state(hass, KITCHEN) == "off")
+    assert state(hass, PATIO) != "off"
+
+
+async def test_short_sound_leaves_no_room_on(hass, amplipi, setup, tmp_path):
+    await automation(hass, tmp_path)
+    change = amplipi._change
+
+    async def slow(*args):
+        await asyncio.sleep(0.1)
+        return await change(*args)
+
+    amplipi._change = slow
+    hass.states.async_set(PORT, "playing")
+    await asyncio.sleep(0.05)
+    hass.states.async_set(PORT, "idle")
+    await wait_for(lambda: len(amplipi.requests) >= 3)
+    await wait_for(lambda: state(hass, KITCHEN) == "off")
+    await wait_for(lambda: state(hass, PATIO) == "off")

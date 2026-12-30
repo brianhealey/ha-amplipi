@@ -11,6 +11,7 @@ NO_SOURCE = -1
 
 # Stream types that carry no audio of their own on this software.
 UNSUPPORTED_TYPES = frozenset({"aux", "plexamp"})
+SILENT = frozenset({"stopped", "connected", "disconnected", "error"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +52,11 @@ class Stream:
     def is_analog(self) -> bool:
         """Return whether this is one of the RCA inputs."""
         return self.type == "rca"
+
+    @property
+    def is_silent(self) -> bool:
+        """Return whether it plays nothing, and nobody means to continue it."""
+        return self.playback.state in SILENT
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +120,8 @@ class AmpliPiState:
     presets: dict[int, str] = field(default_factory=dict)
     # Whether the equalizer is on, by the sources that have one.
     equalizers: dict[int, bool] = field(default_factory=dict)
+    # Grows with every change on the AmpliPi. 0 if it does not tell.
+    revision: int = field(default=0, compare=False)
 
     def combined(self, rooms: Iterable[Mapping[str, Any]]) -> AmpliPiState:
         """Return the state with some zones shown as one room."""
@@ -289,4 +297,5 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
             for raw in data["sources"]
             if raw.get("eq") and info.get("eq_available")
         },
+        revision=data.get("revision", 0),
     )

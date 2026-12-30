@@ -216,12 +216,11 @@ class PlaySourceTool(RoomTool):
         )
 
     async def _run(self, hass, llm_context, rooms, args):
-        first, *others = self._find(hass, llm_context, rooms, args.get("rooms"))
+        ids = self._find(hass, llm_context, rooms, args.get("rooms"))
         await self._service(
-            hass, llm_context, "select_source", entity_id=first, source=args["source"]
+            hass, llm_context, "select_source", entity_id=ids, source=args["source"]
         )
-        await self._join(hass, llm_context, first, others)
-        return {"playing": args["source"], "rooms": _names(rooms, [first, *others])}
+        return {"playing": args["source"], "rooms": _names(rooms, ids)}
 
 
 class GroupTool(RoomTool):
@@ -284,8 +283,8 @@ class AnnounceTool(RoomTool):
     name = f"{DOMAIN}__announce"
     title = "Announce in rooms"
     description = (
-        "Speaks a message in rooms of the AmpliPi. Music there pauses for the "
-        "message and then continues."
+        "Speaks a message in rooms of the AmpliPi. Music there is "
+        "interrupted for the message and then continues."
     )
     annotations = SAY
 

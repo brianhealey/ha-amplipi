@@ -39,7 +39,7 @@ from .const import DOMAIN, LOGGER
 from .coordinator import AmpliPiConfigEntry, AmpliPiCoordinator
 from .entity import AmpliPiRoomEntity
 from .linked import LinkedPlayer, linked_entities
-from .models import NO_SOURCE, Playback, Stream
+from .models import NO_SOURCE, Playback, Room, Stream
 from .routing import NoFreeSourceError, plan_route
 
 # The coordinator orders the requests that need it.
@@ -68,6 +68,8 @@ COMMANDS = {
     "shuffle": MediaPlayerEntityFeature.SHUFFLE_SET,
     "repeat": MediaPlayerEntityFeature.REPEAT_SET,
 }
+# In bytes.
+MAX_NAME = 128
 RADIO_BROWSER = "media-source://radio_browser/"
 REPEAT = {"one": RepeatMode.ONE, "all": RepeatMode.ALL}
 STATES = {
@@ -266,13 +268,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
                 moving.add(self.room_id)
             left = {state.rooms[i].source_id for i in moving} - {source_id, NO_SOURCE}
 
-            # A room that was silent should be heard now. One that was muted
-            # while playing stays muted.
-            silent = {i for i in moving if not state.stream_for(state.rooms[i])}
-            if silent:
-                await self._update_rooms(silent, source_id=source_id, mute=False)
-            if moving - silent:
-                await self._update_rooms(moving - silent, source_id=source_id)
+            await self._connect(moving, source_id)
             self.coordinator.forget_idle_group(joining)
             if not playing:
                 self.coordinator.set_idle_group(group | moving)
@@ -308,7 +304,7 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
 
     async def async_set_volume_level(self, volume: float) -> None:
         """Set the volume."""
-        await self._update_rooms({self.room_id}, vol_f=volume)
+        await self.coordinator.set_volume(self.room_id, volume)
 
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute or unmute."""
@@ -349,16 +345,39 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
                     "error": stream.playback.error,
                 },
             )
-        async with self.coordinator.routing_lock:
-            await self._play(stream, source)
 
-    async def _play(self, stream: Stream, name: str) -> None:
+        async def run(room_ids: set[int]) -> None:
+            async with self.coordinator.routing_lock:
+                await self._play(stream, source, room_ids)
+
+        await self.coordinator.together(("source", stream.id), self.room_id, run)
+
+    async def _connect(self, room_ids: set[int], source_id: int) -> None:
+        """Put rooms on a source.
+
+        A room that was silent should be heard now. One that was muted while
+        playing stays muted.
+        """
+        state = self.coordinator.data
+        silent = {i for i in room_ids if not state.stream_for(state.rooms[i])}
+        if silent:
+            await self._update_rooms(silent, source_id=source_id, mute=False)
+        if room_ids - silent:
+            await self._update_rooms(room_ids - silent, source_id=source_id)
+
+    async def _play(self, stream: Stream, name: str, chosen: set[int]) -> None:
+        """Play a stream in the chosen rooms and the rooms grouped with them."""
         coordinator = self.coordinator
         state = coordinator.data
-        current = state.stream_for(self.room)
-        if current is not None and current.id == stream.id and not self.room.is_split:
+
+        def hears_it(room: Room) -> bool:
+            current = state.stream_for(room)
+            return current is not None and current.id == stream.id and not room.is_split
+
+        if all(hears_it(state.rooms[i]) for i in chosen):
+            await self._start(stream)
             return
-        rooms = {room.id for room in coordinator.group_of(self.room)}
+        rooms = {r.id for i in chosen for r in coordinator.group_of(state.rooms[i])}
         try:
             plan = plan_route(state, stream, rooms)
         except NoFreeSourceError as err:
@@ -371,22 +390,32 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
                 },
             ) from err
 
+        # Before the source changes: it tells which rooms were silent.
+        silent = {i for i in rooms if state.stream_for(state.rooms[i]) is None}
         if plan.disconnect:
             await self._update_rooms(plan.disconnect, source_id=NO_SOURCE)
         if plan.switch:
             await coordinator.send(
                 coordinator.client.set_source_stream(plan.source_id, stream.id)
             )
-        # A room that was silent because nothing played should be heard now. One
-        # that was muted while playing stays muted.
-        changes = {"source_id": plan.source_id}
-        if current is None:
-            changes["mute"] = False
-        await self._update_rooms(rooms, **changes)
+        if silent:
+            await self._update_rooms(silent, source_id=plan.source_id, mute=False)
+        if rooms - silent:
+            await self._update_rooms(rooms - silent, source_id=plan.source_id)
 
         coordinator.forget_idle_group(rooms)
         for old in {state.rooms[i].source_id for i in rooms} - {plan.source_id}:
             await self._stop_if_unheard(old)
+        if not plan.switch:
+            await self._start(stream)
+
+    async def _start(self, stream: Stream) -> None:
+        """Let a stream play that is already on but stopped or paused."""
+        playback = stream.playback
+        if playback.state in ("stopped", "paused") and "play" in playback.commands:
+            await self.coordinator.send(
+                self.coordinator.client.stream_command(stream.id, "play")
+            )
 
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
@@ -419,37 +448,46 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
             await self.async_select_source(found[0])
             return
 
-        url = await resolve()
         metadata = extra.get("metadata") or {}
-        title = extra.get("title") or metadata.get("title") or _title(url)
+        title = extra.get("title") or metadata.get("title")
         # A station is started again if it drops out; a file ends.
-        if media_type == MediaType.CHANNEL or media_id.startswith(RADIO_BROWSER):
+        is_station = media_type == MediaType.CHANNEL or media_id.startswith(
+            RADIO_BROWSER
+        )
+
+        async def run(room_ids: set[int]) -> None:
+            url = await resolve()
+            name = _shorten(title or _title(url))
+            async with self.coordinator.routing_lock:
+                await self._play_url(media_id, url, name, is_station, room_ids)
+
+        await self.coordinator.together(("media", media_id), self.room_id, run)
+
+    async def _play_url(
+        self, media_id: str, url: str, name: str, is_station: bool, rooms: set[int]
+    ) -> None:
+        coordinator = self.coordinator
+        # Rooms that want the same station share one path.
+        playing = coordinator.station(media_id) if is_station else None
+        if playing is not None and not playing.playback.error:
+            await self._play(playing, name, rooms)
+            return
+        if is_station:
             kind, config = "internet_radio", {"url": url}
         else:
             kind, config = "file_player", {"path": url}
-        is_station = kind == "internet_radio"
-        async with self.coordinator.routing_lock:
-            # Rooms that want the same station share one path.
-            playing = self.coordinator.data.streams.get(
-                self.coordinator.stations.get(media_id, -1)
-            )
-            if is_station and playing is not None and not playing.playback.error:
-                await self._play(playing, title)
-                return
-            known = set(self.coordinator.data.streams)
-            state = await self.coordinator.send(
-                self.coordinator.client.create_temporary_stream(title, kind, config)
-            )
-            stream = state.streams[max(set(state.streams) - known)]
-            try:
-                await self._play(stream, title)
-            except HomeAssistantError:
-                await self.coordinator.send(
-                    self.coordinator.client.delete_stream(stream.id)
-                )
-                raise
-            if is_station:
-                self.coordinator.stations[media_id] = stream.id
+        known = set(coordinator.data.streams)
+        state = await coordinator.send(
+            coordinator.client.create_temporary_stream(name, kind, config)
+        )
+        stream = state.streams[max(set(state.streams) - known)]
+        try:
+            await self._play(stream, name, rooms)
+        except HomeAssistantError:
+            await coordinator.send(coordinator.client.delete_stream(stream.id))
+            raise
+        if is_station:
+            coordinator.remember_station(media_id, stream)
 
     async def async_browse_media(
         self,
@@ -540,6 +578,11 @@ def _announce_volume(extra: dict[str, Any]) -> float | None:
             translation_domain=DOMAIN, translation_key="announce_volume"
         )
     return level
+
+
+def _shorten(name: str) -> str:
+    """Return a name as long as the AmpliPi accepts."""
+    return name.encode()[:MAX_NAME].decode(errors="ignore")
 
 
 def _title(url: str) -> str:

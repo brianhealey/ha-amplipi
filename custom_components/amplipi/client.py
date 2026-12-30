@@ -65,6 +65,10 @@ class AmpliPiClient:
             "PATCH", "/api/zones", {"zones": sorted(room_ids), "update": changes}
         )
 
+    async def update_each_room(self, updates: list[dict[str, Any]]) -> AmpliPiState:
+        """Change several rooms at once, each in its own way."""
+        return await self._request("PATCH", "/api/zones", {"updates": updates})
+
     async def stream_command(self, stream_id: int, command: str) -> AmpliPiState:
         """Send play, pause, next and so on to a stream."""
         return await self._request("POST", f"/api/streams/{stream_id}/{command}")

@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from .coordinator import AmpliPiConfigEntry
 
 # The settings of a stream, which can hold passwords, are never read at all.
-PRIVATE = {CONF_HOST, "uid", "unique_id"}
+PRIVATE = {CONF_HOST, "uid", "unique_id", "image_url"}
 
 
 async def async_get_config_entry_diagnostics(

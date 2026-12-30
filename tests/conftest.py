@@ -26,7 +26,7 @@ def initial_state() -> dict[str, Any]:
         return {"id": sid, "name": name, "type": kind, "disabled": False, "info": info}
 
     return {
-        "info": {"uid": UID, "version": "0.6.0", "offline": False},
+        "info": {"uid": UID, "version": "0.7.0", "offline": False},
         "sources": [{"id": i, "name": f"Source {i}", "input": ""} for i in range(4)],
         "zones": [
             {
@@ -191,23 +191,48 @@ class FakeAmpliPi:
         body = await request.json()
 
         def change() -> None:
-            for zone in self.state["zones"]:
-                if zone["id"] in body["zones"]:
-                    zone.update(body["update"])
+            updates = [{**body["update"], "id": i} for i in body.get("zones", [])]
+            for update in updates + body.get("updates", []):
+                next(z for z in self.state["zones"] if z["id"] == update["id"]).update(
+                    update
+                )
 
         return await self._change(request, body, change)
 
     async def _source(self, request: web.Request) -> web.Response:
         body = await request.json()
         source = self.state["sources"][int(request.match_info["id"])]
-        return await self._change(request, body, lambda: source.update(body))
+
+        def change() -> None:
+            before = self._used()
+            source.update(body)
+            unused = before - self._used()
+            # The AmpliPi removes a temporary stream when it is not used any more.
+            self.state["streams"] = [
+                s
+                for s in self.state["streams"]
+                if s["id"] not in unused or not s.get("config", {}).get("temporary")
+            ]
+
+        return await self._change(request, body, change)
+
+    def _used(self) -> set[int]:
+        inputs = [s["input"] for s in self.state["sources"]]
+        return {int(i.removeprefix("stream=")) for i in inputs if i}
+
+    def one_dac(self) -> None:
+        """Let only the first source play streams."""
+        for source in self.state["sources"]:
+            source["has_dac"] = source["id"] == 0
+        self.push()
 
     async def _announce(self, request: web.Request) -> web.Response:
         return await self._change(request, await request.json(), lambda: None)
 
     async def _create(self, request: web.Request) -> web.Response:
         body = await request.json()
-        sid = max(s["id"] for s in self.state["streams"]) + 1000
+        # An ID is used again once the stream that had it is gone.
+        sid = max(999, *(s["id"] for s in self.state["streams"])) + 1
         stream = {"id": sid, "disabled": False, "info": {"state": "playing"}, **body}
         return await self._change(
             request, body, lambda: self.state["streams"].append(stream)

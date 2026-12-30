@@ -87,10 +87,10 @@ async def test_diagnostics_hold_nothing_private(hass, amplipi, setup):
 
 
 async def test_old_software_is_reported_until_updated(hass, amplipi, entry):
-    amplipi.state["info"]["version"] = "0.5.0-go"
+    amplipi.state["info"]["version"] = "0.6.0-go"
     assert await hass.config_entries.async_setup(entry.entry_id)
     issues = ir.async_get(hass)
     assert issues.async_get_issue("amplipi", f"old_version_{UID}")
-    amplipi.state["info"]["version"] = "0.6.0-go"
+    amplipi.state["info"]["version"] = "0.7.0-go"
     assert await hass.config_entries.async_reload(entry.entry_id)
     assert issues.async_get_issue("amplipi", f"old_version_{UID}") is None

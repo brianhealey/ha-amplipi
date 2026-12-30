@@ -59,7 +59,7 @@ The AmpliPi's own device shows its temperatures, power and fan problems, and whe
 
 ### Play along with another player
 
-If a player such as a Sonos Port is connected to an input, rooms can turn on when it starts and off when it stops. Rooms that already play something else are left alone.
+If a player such as a Sonos Port is connected to an input, rooms can turn on when it starts and off when it stops. Rooms that already play something else are left alone. When it stops, every room in the list that still plays that input goes off, also one that you put on it by hand.
 
 [![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbrianhealey%2Fha-amplipi%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Famplipi%2Fplay_along.yaml)
 
@@ -81,7 +81,8 @@ cards:
 ## Requirements
 
 - Home Assistant 2026.12 or later.
-- An AmpliPi running the Go software, [ampli-pi4](https://github.com/brianhealey/ampli-pi4), new enough to report a unit ID. The original AmpliPi software is not supported.
+- An AmpliPi running the Go software, [ampli-pi4](https://github.com/brianhealey/ampli-pi4), version 0.7 or later. The original AmpliPi software is not supported.
+- No login set on the AmpliPi. The integration cannot sign in yet.
 
 ## Install
 
@@ -95,6 +96,7 @@ cards:
 - Turning a room on, or choosing a source, never changes its volume. It unmutes a room that was silent, but not one that was muted while playing.
 - An analog input shows as "on", because the AmpliPi cannot tell whether music is coming in.
 - The AmpliPi has four audio paths, so at most four different things can play at once.
+- If you rename a zone on the AmpliPi, reload the integration to see the new name.
 
 ## Remove
 

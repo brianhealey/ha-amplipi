@@ -36,7 +36,7 @@ async def test_rooms_and_devices(hass, setup):
     room = devices.async_get(entity.device_id)
     hub = devices.async_get(room.via_device_id)
     assert ("amplipi", UID) in hub.identifiers
-    assert hub.sw_version == "0.6.0"
+    assert hub.sw_version == "0.7.0"
 
 
 async def test_room_joins_an_area_that_exists(hass, amplipi, entry):
@@ -152,6 +152,7 @@ async def test_no_free_source_changes_nothing(hass, amplipi, setup):
     for source in amplipi.state["sources"][1:]:
         source["has_dac"] = False
     amplipi.listen(0, "Radio", "Study")
+    amplipi.stream("Radio")["info"]["state"] = "playing"
     amplipi.push()
     await wait_for(lambda: attrs(hass, STUDY).get("source") == "Radio")
     with pytest.raises(ServiceValidationError, match="Study") as err:

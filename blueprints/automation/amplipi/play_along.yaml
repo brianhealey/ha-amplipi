@@ -58,58 +58,71 @@ blueprint:
       selector:
         duration:
 
-mode: single
+mode: queued
+max: 5
 max_exceeded: silent
 
 triggers:
   - trigger: state
+    id: started
     entity_id: !input player
+    # A player that comes back, as after a restart, has not just started.
+    not_from:
+      - unavailable
+      - unknown
     to: playing
+  # On its own, so that it also works if Home Assistant restarts in between.
+  - trigger: state
+    id: stopped
+    entity_id: !input player
+    to:
+      - idle
+      - paused
+      - "off"
+      - standby
+      - unavailable
+    for: !input off_after
 
 variables:
   player: !input player
   source: !input source
   rooms: !input rooms
-  # Rooms that play nothing. Fixed when the player starts.
-  joining: >
-    {{ rooms | select('is_state', ['off', 'idle']) | list }}
-
-conditions:
-  - condition: template
-    value_template: "{{ joining | count > 0 }}"
 
 actions:
-  - action: media_player.select_source
-    target:
-      entity_id: "{{ joining }}"
-    data:
-      source: !input source
-  - if:
-      - condition: template
-        value_template: !input set_volume
-    then:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: started
+        sequence:
+          # Rooms that play nothing.
+          - variables:
+              joining: >
+                {{ rooms | select('is_state', ['off', 'idle']) | list }}
+          - condition: template
+            value_template: "{{ joining | count > 0 }}"
+          - action: media_player.select_source
+            target:
+              entity_id: "{{ joining }}"
+            data:
+              source: !input source
+          - if:
+              - condition: template
+                value_template: !input set_volume
+            then:
+              - variables:
+                  level: !input volume
+              - action: media_player.volume_set
+                target:
+                  entity_id: "{{ joining }}"
+                data:
+                  volume_level: "{{ level / 100 }}"
+    default:
       - variables:
-          level: !input volume
-      - action: media_player.volume_set
+          leaving: >
+            {{ rooms | select('is_state_attr', 'source', source) | list }}
+      - condition: template
+        value_template: >
+          {{ not is_state(player, 'playing') and leaving | count > 0 }}
+      - action: media_player.turn_off
         target:
-          entity_id: "{{ joining }}"
-        data:
-          volume_level: "{{ level / 100 }}"
-  - wait_for_trigger:
-      - trigger: state
-        entity_id: !input player
-        to:
-          - idle
-          - paused
-          - "off"
-          - standby
-          - unavailable
-        for: !input off_after
-  - variables:
-      leaving: >
-        {{ joining | select('is_state_attr', 'source', source) | list }}
-  - condition: template
-    value_template: "{{ leaving | count > 0 }}"
-  - action: media_player.turn_off
-    target:
-      entity_id: "{{ leaving }}"
+          entity_id: "{{ leaving }}"

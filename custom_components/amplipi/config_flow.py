@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_address
 from typing import Any
 
 import voluptuous as vol
@@ -29,6 +30,7 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from yarl import URL
 
 from .client import AmpliPiClient, AmpliPiError, NotAnAmpliPiError
 from .const import (
@@ -69,6 +71,10 @@ class AmpliPiConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _probe(self, data: dict[str, Any]) -> tuple[str | None, dict[str, str]]:
         """Return the unit's id, or the errors to show."""
+        try:
+            data.update(_address(data[CONF_HOST], data[CONF_PORT]))
+        except ValueError:
+            return None, {"base": "cannot_connect"}
         client = AmpliPiClient(
             async_get_clientsession(self.hass), data[CONF_HOST], data[CONF_PORT]
         )
@@ -147,6 +153,18 @@ class AmpliPiConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=_schema(user_input or dict(entry.data)),
             errors=errors,
         )
+
+
+def _address(text: str, port: int) -> dict[str, Any]:
+    """Return host and port, also from an address copied from a browser."""
+    text = text.strip()
+    try:
+        return {CONF_HOST: str(ip_address(text)), CONF_PORT: port}
+    except ValueError:
+        url = URL(text if "://" in text else f"http://{text}")
+    if not url.host:
+        raise ValueError("no host")
+    return {CONF_HOST: url.host, CONF_PORT: url.explicit_port or port}
 
 
 class AmpliPiOptionsFlow(OptionsFlow):
