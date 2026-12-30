@@ -67,6 +67,20 @@ class AmpliPiClient:
         """Send play, pause, next and so on to a stream."""
         return await self._request("POST", f"/api/streams/{stream_id}/{command}")
 
+    async def get_art(self, stream_id: int) -> tuple[bytes, str]:
+        """Return the artwork of what a stream is playing, and its type."""
+        try:
+            async with self._session.get(
+                self._base.with_path(f"/api/streams/{stream_id}/art"),
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    raise AmpliPiError(f"no artwork: HTTP {response.status}")
+                return await response.read(), response.content_type
+        except (ClientError, TimeoutError) as err:
+            raise AmpliPiConnectionError(str(err) or type(err).__name__) from err
+
     async def _request(
         self, method: str, path: str, body: dict[str, Any] | None = None
     ) -> AmpliPiState:

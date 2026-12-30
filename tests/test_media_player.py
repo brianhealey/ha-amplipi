@@ -231,3 +231,60 @@ async def test_not_ready_when_unreachable(hass, amplipi, entry):
     amplipi.fail = "starting"
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def listen_spotify(hass, amplipi):
+    amplipi.listen(0, "Spotify", "Kitchen")
+    amplipi.push()
+    await wait_for(lambda: hass.states.get(KITCHEN).state == "playing")
+
+
+async def test_position_shuffle_and_repeat(hass, amplipi, setup):
+    await listen_spotify(hass, amplipi)
+    a = attrs(hass)
+    assert (a["media_duration"], a["media_position"]) == (200, 10.5)
+    assert a["media_position_updated_at"].isoformat().startswith("2026-12-30T01:23:00")
+    assert (a["shuffle"], a["repeat"]) == (True, "all")
+    await call(hass, "media_seek", seek_position=42)
+    await call(hass, "shuffle_set", shuffle=False)
+    await call(hass, "repeat_set", repeat="one")
+    assert [r[1].rsplit("/", 1)[1] for r in amplipi.requests] == [
+        "seek=42.0",
+        "shuffle=off",
+        "repeat=one",
+    ]
+
+
+async def test_buttons_follow_the_source(hass, amplipi, setup):
+    await listen_spotify(hass, amplipi)
+    assert attrs(hass)["supported_features"] & F.SEEK
+    amplipi.stream("Radio")["info"] = {
+        "state": "playing",
+        "station": "Radio",
+        "supported_cmds": ["play", "stop"],
+    }
+    await call(hass, "select_source", source="Radio")
+    features = attrs(hass)["supported_features"]
+    assert features & F.STOP
+    assert not features & (F.SEEK | F.PAUSE | F.NEXT_TRACK | F.SHUFFLE_SET)
+    assert attrs(hass)["media_title"] == "Radio"  # until a song is known
+
+
+async def test_artwork_changes_with_the_song(hass, amplipi, setup, hass_client_no_auth):
+    await listen_spotify(hass, amplipi)
+    client = await hass_client_no_auth()
+    first = attrs(hass)["entity_picture"]
+    response = await client.get(first)
+    assert (response.status, await response.read()) == (200, b"picture")
+
+    amplipi.stream("Spotify")["info"]["art_id"] = "bbb"
+    amplipi.push()
+    await wait_for(lambda: attrs(hass)["entity_picture"] != first)
+
+    amplipi.art = None  # disappeared: an error, not a crash
+    response = await client.get(attrs(hass)["entity_picture"])
+    assert response.status >= 400
+
+    amplipi.stream("Spotify")["info"].pop("art_id")
+    amplipi.push()
+    await wait_for(lambda: "entity_picture" not in attrs(hass))

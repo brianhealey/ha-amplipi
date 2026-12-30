@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 NO_SOURCE = -1
@@ -23,6 +24,13 @@ class Playback:
     image_url: str | None = None
     error: str | None = None
     commands: frozenset[str] = frozenset()
+    duration: float | None = None
+    position: float | None = None
+    position_updated_at: datetime | None = None
+    shuffle: bool = False
+    repeat: str = ""
+    # Changes with the artwork; None when there is none.
+    art_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +137,7 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
     streams: dict[int, Stream] = {}
     for raw in data.get("streams") or []:
         playing = raw.get("info") or {}
+        updated = playing.get("position_updated_at")
         streams[raw["id"]] = Stream(
             id=raw["id"],
             name=raw["name"],
@@ -145,6 +154,14 @@ def parse_state(data: dict[str, Any]) -> AmpliPiState:
                 image_url=playing.get("img_url") or None,
                 error=playing.get("error") or None,
                 commands=frozenset(playing.get("supported_cmds") or ()),
+                duration=playing.get("duration"),
+                position=playing.get("position", 0) if updated else None,
+                position_updated_at=datetime.fromisoformat(updated)
+                if updated
+                else None,
+                shuffle=playing.get("shuffle", False),
+                repeat=playing.get("repeat", ""),
+                art_id=playing.get("art_id") or None,
             ),
         )
     return AmpliPiState(

@@ -4,6 +4,20 @@ Every room of an AmpliPi becomes a speaker in Home Assistant. Changes show up at
 
 You choose what a room plays, such as AirPlay, Spotify, a radio station or an analog input. The integration finds a free audio path by itself. If all of them are in use, it tells you by which rooms.
 
+Each room shows the song, artist, album and artwork, and has the buttons its source supports:
+
+| Source | Song and artwork | Buttons |
+|---|---|---|
+| AirPlay | Yes | Play, pause, stop, next, previous |
+| Spotify | Yes | Play, pause, next, previous, seek, shuffle, repeat |
+| Pandora | Yes | Play, pause, next |
+| Lyrion / Logitech Media Server | Yes | Play, pause, stop, next, previous, seek, shuffle, repeat |
+| DLNA | Yes | Play, pause, stop, seek |
+| Files | Yes | Play, pause, stop, next, previous, seek |
+| Bluetooth | Song only | Play, pause, stop, next, previous |
+| Internet radio | Song, if the station sends it | Play, stop |
+| FM radio, analog inputs | No | None |
+
 ## Requirements
 
 - Home Assistant 2026.12 or later.

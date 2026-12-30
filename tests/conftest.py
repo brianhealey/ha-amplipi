@@ -55,7 +55,22 @@ def initial_state() -> dict[str, Any]:
                 track="Song",
                 artist="Artist",
                 album="Album",
-                supported_cmds=["play", "pause", "next", "prev"],
+                supported_cmds=[
+                    "play",
+                    "pause",
+                    "next",
+                    "prev",
+                    "seek",
+                    "shuffle",
+                    "repeat",
+                ],
+                duration=200,
+                position=10.5,
+                position_updated_at="2026-12-30T01:23:00.621012463Z",
+                shuffle=True,
+                repeat="all",
+                img_url="https://example.com/a.jpg",
+                art_id="aaa",
             ),
             stream(3, "Pandora", "pandora", state="error", error="No login saved"),
             stream(4, "Radio", "internet_radio", state="stopped"),
@@ -73,11 +88,13 @@ class FakeAmpliPi:
         self.requests: list[tuple[str, str, Any]] = []
         self.feeds: set[asyncio.Queue[str | None]] = set()
         self.fail: str | None = None
+        self.art: bytes | None = b"picture"
         self.app = web.Application()
         self.app.router.add_get("/api", self._get)
         self.app.router.add_get("/api/subscribe", self._feed)
         self.app.router.add_patch("/api/zones", self._zones)
         self.app.router.add_patch("/api/sources/{id}", self._source)
+        self.app.router.add_get("/api/streams/{id}/art", self._art)
         self.app.router.add_post("/api/streams/{id}/{cmd}", self._command)
 
     def zone(self, name: str) -> dict[str, Any]:
@@ -110,6 +127,11 @@ class FakeAmpliPi:
         if self.fail:
             return web.json_response({"message": self.fail}, status=500)
         return web.json_response(self.state)
+
+    async def _art(self, request: web.Request) -> web.Response:
+        if self.art is None:
+            return web.json_response({"message": "no artwork"}, status=404)
+        return web.Response(body=self.art, content_type="image/png")
 
     async def _feed(self, request: web.Request) -> web.StreamResponse:
         if self.fail:

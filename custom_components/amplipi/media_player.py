@@ -9,13 +9,15 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    RepeatMode,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import slugify
 
-from .const import DOMAIN
+from .client import AmpliPiError
+from .const import DOMAIN, LOGGER
 from .coordinator import AmpliPiConfigEntry, AmpliPiCoordinator
 from .entity import AmpliPiRoomEntity
 from .models import NO_SOURCE, Playback, Stream
@@ -38,7 +40,11 @@ COMMANDS = {
     "stop": MediaPlayerEntityFeature.STOP,
     "next": MediaPlayerEntityFeature.NEXT_TRACK,
     "prev": MediaPlayerEntityFeature.PREVIOUS_TRACK,
+    "seek": MediaPlayerEntityFeature.SEEK,
+    "shuffle": MediaPlayerEntityFeature.SHUFFLE_SET,
+    "repeat": MediaPlayerEntityFeature.REPEAT_SET,
 }
+REPEAT = {"one": RepeatMode.ONE, "all": RepeatMode.ALL}
 STATES = {
     "playing": MediaPlayerState.PLAYING,
     "paused": MediaPlayerState.PAUSED,
@@ -76,7 +82,6 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
     _attr_name = None
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
     _attr_media_content_type = MediaType.MUSIC
-    _attr_media_image_remotely_accessible = False
     _attr_volume_step = 0.03
 
     def __init__(self, coordinator: AmpliPiCoordinator, room_id: int) -> None:
@@ -112,13 +117,24 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
             (name for name, s in choices.items() if stream and s.id == stream.id), None
         )
 
-        active = self._attr_state in (MediaPlayerState.PLAYING, MediaPlayerState.PAUSED)
+        active = self._attr_state in (
+            MediaPlayerState.PLAYING,
+            MediaPlayerState.PAUSED,
+            MediaPlayerState.BUFFERING,
+        )
         shown = playback if active else Playback()
         self._attr_media_title = shown.track or shown.station
         self._attr_media_artist = shown.artist
         self._attr_media_album_name = shown.album
         self._attr_media_channel = shown.station
-        self._attr_media_image_url = shown.image_url
+        self._attr_media_duration = shown.duration
+        self._attr_media_position = shown.position
+        self._attr_media_position_updated_at = shown.position_updated_at
+        self._attr_shuffle = shown.shuffle
+        self._attr_repeat = REPEAT.get(shown.repeat, RepeatMode.OFF)
+        # Home Assistant shows the picture when it has a hash, and fetches it
+        # again when the hash changes.
+        self._attr_media_image_hash = shown.art_id
 
         features = ALWAYS
         for command, feature in COMMANDS.items():
@@ -239,6 +255,29 @@ class AmpliPiRoom(AmpliPiRoomEntity, MediaPlayerEntity):
     async def async_media_previous_track(self) -> None:
         """Go back a track."""
         await self._command("prev")
+
+    async def async_media_seek(self, position: float) -> None:
+        """Jump to a position in the track."""
+        await self._command(f"seek={position}")
+
+    async def async_set_shuffle(self, shuffle: bool) -> None:
+        """Turn shuffle on or off."""
+        await self._command(f"shuffle={'on' if shuffle else 'off'}")
+
+    async def async_set_repeat(self, repeat: RepeatMode) -> None:
+        """Set the repeat mode."""
+        await self._command(f"repeat={repeat.value}")
+
+    async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
+        """Return the artwork, which the AmpliPi has for every source."""
+        stream = self.coordinator.data.stream_for(self.room)
+        if stream is None or stream.playback.art_id is None:
+            return None, None
+        try:
+            return await self.coordinator.client.get_art(stream.id)
+        except AmpliPiError as err:
+            LOGGER.debug("No artwork for %s: %s", self.entity_id, err)
+            return None, None
 
     async def _command(self, command: str) -> None:
         stream = self.coordinator.data.stream_for(self.room)
