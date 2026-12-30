@@ -57,6 +57,27 @@ An agent that may control Home Assistant gets tools to tell what plays in each r
 
 The AmpliPi's own device shows its temperatures, power and fan problems, and whether a source cannot be used and why. It has a button for each preset saved on the AmpliPi and, if you set up an equalizer there, a switch for it. **Download diagnostics** gives a file for problem reports, without addresses or passwords.
 
+### Play along with another player
+
+If a player such as a Sonos Port is connected to an input, rooms can turn on when it starts and off when it stops. Rooms that already play something else are left alone.
+
+[![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbrianhealey%2Fha-amplipi%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Famplipi%2Fplay_along.yaml)
+
+### A dashboard card
+
+The standard media control card shows the artwork, buttons, volume, sources, media browser and group of a room:
+
+```yaml
+type: grid
+columns: 2
+square: false
+cards:
+  - type: media-control
+    entity: media_player.kitchen
+  - type: media-control
+    entity: media_player.study
+```
+
 ## Requirements
 
 - Home Assistant 2026.12 or later.

@@ -1,0 +1,115 @@
+blueprint:
+  name: "AmpliPi: play along with another player"
+  description: >
+    When a player that is connected to an input of the AmpliPi starts, such as a
+    Sonos Port, let rooms play it. When it stops, those rooms go off again.
+
+    Rooms that already play something are left alone, and so is a room that
+    someone has switched to something else in the meantime.
+  domain: automation
+  author: AmpliPi for Home Assistant
+  homeassistant:
+    min_version: "2026.12.0"
+  source_url: https://github.com/brianhealey/ha-amplipi/blob/main/blueprints/automation/amplipi/play_along.yaml
+  input:
+    player:
+      name: Player
+      description: The player that is connected to the AmpliPi.
+      selector:
+        entity:
+          filter:
+            - domain: media_player
+    source:
+      name: Source
+      description: >
+        The name of the input it is connected to, exactly as in the source list of
+        a room.
+      selector:
+        text:
+    rooms:
+      name: Rooms
+      description: The rooms that should play along.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: media_player
+              integration: amplipi
+    set_volume:
+      name: Set the volume
+      description: Turn off to leave each room at the volume it had.
+      default: false
+      selector:
+        boolean:
+    volume:
+      name: Volume
+      description: Only used if the volume is set.
+      default: 40
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    off_after:
+      name: Off after
+      description: How long the player must be silent before the rooms go off.
+      default:
+        minutes: 5
+      selector:
+        duration:
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input player
+    to: playing
+
+variables:
+  player: !input player
+  source: !input source
+  rooms: !input rooms
+  # Rooms that play nothing. Fixed when the player starts.
+  joining: >
+    {{ rooms | select('is_state', ['off', 'idle']) | list }}
+
+conditions:
+  - condition: template
+    value_template: "{{ joining | count > 0 }}"
+
+actions:
+  - action: media_player.select_source
+    target:
+      entity_id: "{{ joining }}"
+    data:
+      source: !input source
+  - if:
+      - condition: template
+        value_template: !input set_volume
+    then:
+      - variables:
+          level: !input volume
+      - action: media_player.volume_set
+        target:
+          entity_id: "{{ joining }}"
+        data:
+          volume_level: "{{ level / 100 }}"
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: !input player
+        to:
+          - idle
+          - paused
+          - "off"
+          - standby
+          - unavailable
+        for: !input off_after
+  - variables:
+      leaving: >
+        {{ joining | select('is_state_attr', 'source', source) | list }}
+  - condition: template
+    value_template: "{{ leaving | count > 0 }}"
+  - action: media_player.turn_off
+    target:
+      entity_id: "{{ leaving }}"
