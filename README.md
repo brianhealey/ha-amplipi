@@ -1,0 +1,27 @@
+# AmpliPi for Home Assistant
+
+Every room of an AmpliPi becomes a speaker in Home Assistant. Changes show up at once, whichever app made them.
+
+You choose what a room plays, such as AirPlay, Spotify, a radio station or an analog input. The integration finds a free audio path by itself. If all of them are in use, it tells you by which rooms.
+
+## Requirements
+
+- Home Assistant 2026.12 or later.
+- An AmpliPi running the Go software, [ampli-pi4](https://github.com/brianhealey/ampli-pi4), new enough to report a unit ID. The original AmpliPi software is not supported.
+
+## Install
+
+1. In HACS, add `https://github.com/brianhealey/ha-amplipi` as a custom repository of type Integration, and download it.
+2. Restart Home Assistant.
+3. Open **Settings > Devices & services**. The AmpliPi appears there by itself; select **Add**. If it does not, select **Add integration**, choose AmpliPi and enter its address.
+
+## Good to know
+
+- **Off** disconnects a room. When the last room leaves, the music stops.
+- Turning a room on, or choosing a source, never changes its volume. It unmutes a room that was silent, but not one that was muted while playing.
+- An analog input shows as "on", because the AmpliPi cannot tell whether music is coming in.
+- The AmpliPi has four audio paths, so at most four different things can play at once.
+
+## Remove
+
+Delete the AmpliPi under **Settings > Devices & services**, then remove the download in HACS.

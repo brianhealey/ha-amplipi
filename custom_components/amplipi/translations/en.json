@@ -1,0 +1,47 @@
+{
+  "config": {
+    "flow_title": "AmpliPi at {host}",
+    "step": {
+      "confirm": {
+        "title": "AmpliPi found",
+        "description": "Add the AmpliPi at {host}? Each of its rooms becomes a speaker in Home Assistant."
+      },
+      "user": {
+        "title": "Connect to an AmpliPi",
+        "data": { "host": "Host", "port": "Port" },
+        "data_description": {
+          "host": "The name or IP address of the AmpliPi.",
+          "port": "The port of its web page, normally 80."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the address",
+        "data": { "host": "Host", "port": "Port" },
+        "data_description": {
+          "host": "The name or IP address of the AmpliPi.",
+          "port": "The port of its web page, normally 80."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The AmpliPi did not answer at this address.",
+      "not_amplipi": "Something answers at this address, but it is not an AmpliPi with supported software."
+    },
+    "abort": {
+      "already_configured": "This AmpliPi is already set up.",
+      "already_in_progress": "This AmpliPi is already being set up.",
+      "cannot_connect": "The AmpliPi did not answer.",
+      "not_amplipi": "This is not an AmpliPi with supported software.",
+      "different_amplipi": "A different AmpliPi answers at this address.",
+      "reconfigure_successful": "The address was changed."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": { "message": "The AmpliPi did not answer: {error}" },
+    "command_failed": { "message": "The AmpliPi could not do that: {error}" },
+    "choose_source": { "message": "Choose what to play to turn this room on." },
+    "unknown_source": { "message": "{source} is not available on this AmpliPi." },
+    "source_not_working": { "message": "{source} is not working: {error}" },
+    "no_free_source": { "message": "{source} cannot play now because the AmpliPi is busy playing something else in: {rooms}. Group this room with them, or turn them off first." }
+  }
+}

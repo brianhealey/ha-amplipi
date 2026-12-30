@@ -1,0 +1,14 @@
+{
+  "domain": "amplipi",
+  "name": "AmpliPi",
+  "codeowners": ["@brianhealey"],
+  "config_flow": true,
+  "documentation": "https://github.com/brianhealey/ha-amplipi",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/brianhealey/ha-amplipi/issues",
+  "loggers": ["custom_components.amplipi"],
+  "requirements": [],
+  "version": "0.1.0",
+  "zeroconf": ["_amplipi._tcp.local."]
+}

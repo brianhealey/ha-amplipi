@@ -1,0 +1,104 @@
+"""Keeps one up-to-date copy of the AmpliPi's state."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable
+from datetime import timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .client import AmpliPiClient, AmpliPiConnectionError, AmpliPiError
+from .const import DOMAIN, LOGGER
+from .models import AmpliPiState
+
+type AmpliPiConfigEntry = ConfigEntry[AmpliPiCoordinator]
+
+# Changes arrive on the event feed. The AmpliPi drops events for a reader that
+# falls behind, so an occasional full read catches anything missed.
+FALLBACK_INTERVAL = timedelta(seconds=60)
+RECONNECT_MIN = 1.0
+RECONNECT_MAX = 30.0
+
+
+class AmpliPiCoordinator(DataUpdateCoordinator[AmpliPiState]):
+    """Follow an AmpliPi and send it commands."""
+
+    config_entry: AmpliPiConfigEntry
+    # Set before any entity is created.
+    hub_device_id: str
+
+    def __init__(
+        self, hass: HomeAssistant, entry: AmpliPiConfigEntry, client: AmpliPiClient
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=FALLBACK_INTERVAL,
+            always_update=False,
+        )
+        self.client = client
+        # Choosing a source takes several requests that must not interleave.
+        self.routing_lock = asyncio.Lock()
+
+    async def _async_update_data(self) -> AmpliPiState:
+        try:
+            return self._checked(await self.client.get_state())
+        except AmpliPiError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+    def _checked(self, state: AmpliPiState) -> AmpliPiState:
+        """Refuse another AmpliPi that took over the address."""
+        if state.uid != self.config_entry.unique_id:
+            raise AmpliPiConnectionError("a different AmpliPi answers at this address")
+        return state
+
+    def start_listening(self) -> None:
+        """Follow the event feed until the entry is unloaded."""
+        self.config_entry.async_create_background_task(
+            self.hass, self._listen(), f"{DOMAIN} event feed"
+        )
+
+    async def _listen(self) -> None:
+        delay = RECONNECT_MIN
+        while True:
+            try:
+                async for state in self.client.events():
+                    self._push(self._checked(state))
+                    delay = RECONNECT_MIN
+                error: AmpliPiError = AmpliPiConnectionError("event feed ended")
+            except AmpliPiError as err:
+                error = err
+            LOGGER.debug("Event feed lost (%s), next try in %s s", error, delay)
+            # A feed can end while the AmpliPi is fine: only an unanswered
+            # request makes the rooms unavailable.
+            await self.async_refresh()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RECONNECT_MAX)
+
+    def _push(self, state: AmpliPiState) -> None:
+        if state != self.data or not self.last_update_success:
+            self.async_set_updated_data(state)
+
+    async def send(self, command: Awaitable[AmpliPiState]) -> AmpliPiState:
+        """Run a command and show its result at once."""
+        try:
+            state = self._checked(await command)
+        except AmpliPiError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        self._push(state)
+        return state
